@@ -1,3 +1,14 @@
+import { realpathSync } from "node:fs";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
+
 import { getLogger } from "@logtape/logtape";
 
 const logger = getLogger(["hollo", "storage"]);
@@ -16,7 +27,9 @@ if (
 }
 
 // oxlint-disable-next-line typescript/dot-notation
-export const FS_STORAGE_PATH = process.env["FS_STORAGE_PATH"];
+const fsStoragePath = process.env["FS_STORAGE_PATH"];
+export const FS_STORAGE_PATH =
+  fsStoragePath == null ? undefined : resolve(fsStoragePath);
 
 let driveDisk: DriveDisk;
 
@@ -67,3 +80,73 @@ export const STORAGE_URL_BASE = process.env["STORAGE_URL_BASE"];
 if (!STORAGE_URL_BASE) {
   throw new Error("STORAGE_URL_BASE is required");
 }
+
+export type EmojiImportDisk = "fs" | "s3";
+
+export const S3_EMOJI_IMPORT_BUCKET =
+  process.env["S3_EMOJI_IMPORT_BUCKET"] || undefined;
+const emojiImportFsPath = process.env["EMOJI_IMPORT_FS_PATH"] || undefined;
+export const EMOJI_IMPORT_FS_PATH =
+  emojiImportFsPath == null ? undefined : resolve(emojiImportFsPath);
+
+if (S3_EMOJI_IMPORT_BUCKET != null && EMOJI_IMPORT_FS_PATH != null) {
+  throw new Error(
+    "Set either S3_EMOJI_IMPORT_BUCKET or EMOJI_IMPORT_FS_PATH, not both.",
+  );
+}
+
+if (
+  S3_EMOJI_IMPORT_BUCKET != null &&
+  S3_EMOJI_IMPORT_BUCKET === process.env["S3_BUCKET"]
+) {
+  throw new Error(
+    "S3_EMOJI_IMPORT_BUCKET must differ from S3_BUCKET to keep emoji import archives private.",
+  );
+}
+
+function canonicalPath(path: string): string {
+  const absolutePath = resolve(path);
+  try {
+    return realpathSync(absolutePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const parent = dirname(absolutePath);
+    if (parent === absolutePath) throw error;
+    return join(canonicalPath(parent), basename(absolutePath));
+  }
+}
+
+if (EMOJI_IMPORT_FS_PATH != null) {
+  const emojiImportPath = canonicalPath(EMOJI_IMPORT_FS_PATH);
+  const publicRoots = [
+    {
+      path: resolve(import.meta.dirname, "public"),
+      name: "the public static root",
+    },
+    ...(FS_STORAGE_PATH != null
+      ? [{ path: FS_STORAGE_PATH, name: "FS_STORAGE_PATH" }]
+      : []),
+  ];
+  for (const root of publicRoots) {
+    const publicPath = canonicalPath(root.path);
+    const relativePath = relative(publicPath, emojiImportPath);
+    if (
+      emojiImportPath === publicPath ||
+      (relativePath !== "" &&
+        relativePath !== ".." &&
+        !relativePath.startsWith(`..${sep}`) &&
+        !isAbsolute(relativePath))
+    ) {
+      throw new Error(
+        `EMOJI_IMPORT_FS_PATH must be outside ${root.name} to keep emoji import archives private.`,
+      );
+    }
+  }
+}
+
+export const EMOJI_IMPORT_DISK: EmojiImportDisk | undefined =
+  S3_EMOJI_IMPORT_BUCKET != null
+    ? "s3"
+    : EMOJI_IMPORT_FS_PATH != null
+      ? "fs"
+      : undefined;
