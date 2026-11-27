@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { db } from "./db";
+import { db, type DatabaseLike } from "./db";
 import { mcpManualTokens, mcpScopeEnum } from "./schema";
 import { type Uuid, uuidv7 } from "./uuid";
 
@@ -72,13 +72,14 @@ export async function revokeManualMcpToken(accountOwnerId: Uuid, id: Uuid) {
 export async function authenticateManualMcpToken(
   request: Request,
   resource: URL,
+  database: DatabaseLike = db,
 ) {
   const authorization = request.headers.get("Authorization");
   const match = /^Bearer ([^\s]+)$/i.exec(authorization ?? "");
   const secret = match?.[1];
   if (secret == null || !secretPattern.test(secret)) return null;
 
-  const [token] = await db
+  const [token] = await database
     .select({
       id: mcpManualTokens.id,
       accountOwnerId: mcpManualTokens.accountOwnerId,

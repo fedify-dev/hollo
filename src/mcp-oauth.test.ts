@@ -230,6 +230,52 @@ describe("MCP OAuth issuer", () => {
     const connection = await connect();
     expect(connection.status).toBe(200);
     await connection.text();
+    const tool = (name: string, version: "2025-11-25" | "2026-07-28") =>
+      app.request("/mcp", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${body.access_token}`,
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": version,
+          ...(version === "2026-07-28"
+            ? { "Mcp-Method": "tools/call", "Mcp-Name": name }
+            : {}),
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name,
+            arguments: {},
+            ...(version === "2026-07-28"
+              ? {
+                  _meta: {
+                    "io.modelcontextprotocol/protocolVersion": version,
+                    "io.modelcontextprotocol/clientInfo": {
+                      name: "OAuth test",
+                      version: "1",
+                    },
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                  },
+                }
+              : {}),
+          },
+        }),
+      });
+    for (const version of ["2025-11-25", "2026-07-28"] as const) {
+      const bookmarks = await tool("list_bookmarks", version);
+      expect(bookmarks.status).toBe(200);
+      expect(await bookmarks.text()).toContain(
+        '"structuredContent":{"posts":[],"next_cursor":null}',
+      );
+      const timelines = await tool("get_timeline", version);
+      expect(timelines.status).toBe(403);
+      expect(timelines.headers.get("WWW-Authenticate")).toContain(
+        'scope="mcp:timelines"',
+      );
+    }
     const revoke = (additional: Record<string, string> = {}) =>
       app.request("/oauth/mcp/revoke", {
         method: "POST",

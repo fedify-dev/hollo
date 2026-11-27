@@ -73,9 +73,9 @@ app.route("/.well-known/oauth-authorization-server", oauthMetadataEndpoint);
 if (MCP_ENABLED) {
   mountMcp(app, {
     webOrigin: WEB_ORIGIN,
-    authenticate: async (request, resource) =>
-      (await authenticateManualMcpToken(request, resource)) ??
-      (await authenticateMcpOAuthToken(request, resource)),
+    authenticate: async (request, resource, database) =>
+      (await authenticateManualMcpToken(request, resource, database)) ??
+      (await authenticateMcpOAuthToken(request, resource, database)),
   });
   app.route("/", createMcpOAuth(WEB_ORIGIN));
 }

@@ -19,6 +19,7 @@ describe("MCP transport", () => {
       resource: `${webOrigin}/mcp`,
       authorization_servers: [`${webOrigin}/oauth/mcp`],
       bearer_methods_supported: ["header"],
+      scopes_supported: ["mcp:read", "mcp:bookmarks", "mcp:timelines"],
     });
     expect(authenticate).not.toHaveBeenCalled();
 

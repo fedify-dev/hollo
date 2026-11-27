@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 import { and, eq, gt, sql } from "drizzle-orm";
 
-import { db } from "./db";
+import { db, type DatabaseLike } from "./db";
 import { mcpOAuthGrants, mcpOAuthTokens } from "./schema";
 
 const tokenLifetime = 3600;
@@ -71,13 +71,14 @@ export async function exchangeMcpOAuthGrant(input: {
 export async function authenticateMcpOAuthToken(
   request: Request,
   resource: URL,
+  database: DatabaseLike = db,
 ) {
   const secret = /^Bearer ([^\s]+)$/i.exec(
     request.headers.get("Authorization") ?? "",
   )?.[1];
   if (secret == null || !tokenPattern.test(secret)) return null;
 
-  const [token] = await db
+  const [token] = await database
     .select({
       clientId: mcpOAuthTokens.clientId,
       scopes: mcpOAuthTokens.scopes,
