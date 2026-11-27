@@ -1,0 +1,236 @@
+import * as vocab from "@fedify/vocab";
+import { and, eq, isNull } from "drizzle-orm";
+
+import type { Transaction } from "./db";
+import { FEDIFY_ORIGIN } from "./env";
+import { toDate } from "./federation/date";
+import { isMcpPostVisible } from "./mcp-post-observations";
+import {
+  accounts,
+  instances,
+  type NewAccount,
+  type NewPost,
+  posts,
+} from "./schema";
+import { uuidv7 } from "./uuid";
+import { sanitizeHtml } from "./xss";
+
+type PreparedAccount = Omit<NewAccount, "id">;
+type PreparedPost = {
+  account: PreparedAccount;
+  post: Omit<NewPost, "id" | "accountId" | "replyTargetId" | "type"> & {
+    type: "Note" | "Article";
+  };
+  parentIri: string | null;
+};
+
+export class McpRemoteStoreConflict extends Error {
+  constructor() {
+    super("The remote object does not match the stored identity.");
+  }
+}
+
+function remoteId(url: URL | null, local: URL): url is URL {
+  return (
+    url != null &&
+    url.protocol === "https:" &&
+    url.port === "" &&
+    url.username === "" &&
+    url.password === "" &&
+    url.hash === "" &&
+    url.hostname !== local.hostname &&
+    url.origin !== FEDIFY_ORIGIN?.webOrigin &&
+    url.hostname !== FEDIFY_ORIGIN?.handleHost &&
+    url.href.length <= 2048
+  );
+}
+
+function displayUrl(value: URL | vocab.Link | null): string | undefined {
+  const url = value instanceof vocab.Link ? value.href : value;
+  return url?.protocol === "https:" &&
+    url.username === "" &&
+    url.password === "" &&
+    url.href.length <= 2048
+    ? url.href
+    : undefined;
+}
+
+// Only an origin-confirmed handle can be written to the shared account table.
+// A delegated WebFinger result can resolve an actor without owning this slot.
+export function prepareMcpRemoteAccount(
+  local: URL,
+  actor: vocab.Actor,
+  handle: string,
+): PreparedAccount | null {
+  const id = actor.id;
+  const inbox = actor.inboxId;
+  if (
+    !remoteId(id, local) ||
+    !remoteId(inbox, local) ||
+    inbox.origin !== id.origin
+  ) {
+    return null;
+  }
+  const username = actor.preferredUsername?.toString();
+  if (
+    username == null ||
+    username === "" ||
+    handle !== `@${username}@${id.hostname}`
+  ) {
+    return null;
+  }
+  const name = actor.name?.toString().trim() || username;
+  return {
+    iri: id.href,
+    type: vocab.getActorTypeName(actor),
+    name: Array.from(name).slice(0, 100).join(""),
+    handle,
+    bioHtml:
+      actor.summary == null ? null : sanitizeHtml(actor.summary.toString()),
+    url: displayUrl(actor.url),
+    protected: actor.manuallyApprovesFollowers ?? false,
+    inboxUrl: inbox.href,
+    instanceHost: id.host,
+    published: toDate(actor.published),
+    fetched: new Date(),
+  };
+}
+
+// Projection and sanitization happen before opening the DB transaction.
+export function prepareMcpRemotePost(
+  local: URL,
+  object: vocab.Object,
+  actor: vocab.Actor,
+  handle: string,
+): PreparedPost | null {
+  const account = prepareMcpRemoteAccount(local, actor, handle);
+  const id = object.id;
+  if (
+    account == null ||
+    !remoteId(id, local) ||
+    object.attributionId?.href !== account.iri ||
+    object.attributionId.origin !== id.origin ||
+    !object.toIds.some(
+      (recipient) => recipient.href === vocab.PUBLIC_COLLECTION.href,
+    )
+  )
+    return null;
+  const type =
+    object instanceof vocab.Article
+      ? "Article"
+      : object instanceof vocab.Note
+        ? "Note"
+        : null;
+  if (type == null) return null;
+  const published = toDate(object.published);
+  const updated = toDate(object.updated);
+  const latest = Date.now() + 12 * 60 * 60 * 1000;
+  if (
+    (published != null && +published > latest) ||
+    (updated != null && +updated > latest)
+  ) {
+    return null;
+  }
+  const approvals =
+    object.interactionPolicy?.canQuote?.automaticApprovals ?? [];
+  const quoteApprovalPolicy = approvals.some(
+    (url) => url.href === vocab.PUBLIC_COLLECTION.href,
+  )
+    ? "public"
+    : actor.followersId != null &&
+        approvals.some((url) => url.href === actor.followersId?.href)
+      ? "followers"
+      : "nobody";
+  return {
+    account,
+    post: {
+      iri: id.href,
+      type,
+      visibility: "public",
+      quoteApprovalPolicy,
+      name: type === "Article" ? object.name?.toString().trim() || null : null,
+      summary: object.summary?.toString(),
+      contentHtml:
+        object.content == null ? null : sanitizeHtml(object.content.toString()),
+      url: displayUrl(object.url),
+      sensitive: object.sensitive ?? false,
+      published,
+      updated: updated ?? published ?? new Date(),
+    },
+    parentIri: object.replyTargetId?.href ?? null,
+  };
+}
+
+export async function saveMcpRemoteAccount(
+  tx: Transaction,
+  prepared: PreparedAccount,
+) {
+  await tx
+    .insert(instances)
+    .values({ host: prepared.instanceHost })
+    .onConflictDoNothing();
+  await tx
+    .insert(accounts)
+    .values({ ...prepared, id: uuidv7() })
+    .onConflictDoNothing();
+  const account = await tx.query.accounts.findFirst({
+    where: { iri: { eq: prepared.iri } },
+    with: { owner: { columns: { id: true } } },
+  });
+  if (account == null || account.owner != null)
+    throw new McpRemoteStoreConflict();
+  return account;
+}
+
+export async function saveMcpRemotePost(
+  tx: Transaction,
+  prepared: PreparedPost,
+) {
+  const account = await saveMcpRemoteAccount(tx, prepared.account);
+  const [parent] =
+    prepared.parentIri == null || prepared.parentIri === prepared.post.iri
+      ? []
+      : await tx
+          .select({ id: posts.id })
+          .from(posts)
+          .where(
+            and(
+              eq(posts.iri, prepared.parentIri),
+              eq(posts.visibility, "public"),
+              isMcpPostVisible(posts.iri),
+            ),
+          )
+          .limit(1);
+  const [inserted] = await tx
+    .insert(posts)
+    .values({
+      ...prepared.post,
+      id: uuidv7(
+        Math.max(
+          0,
+          +(prepared.post.published ?? prepared.post.updated ?? new Date()),
+        ),
+      ),
+      accountId: account.id,
+      replyTargetId: parent?.id ?? null,
+    })
+    .onConflictDoNothing({ target: posts.iri })
+    .returning({ id: posts.id });
+  if (inserted != null) return inserted;
+  // An existing post is not mutated or re-attributed by an MCP lookup.
+  const [existing] = await tx
+    .select({ id: posts.id })
+    .from(posts)
+    .where(
+      and(
+        eq(posts.iri, prepared.post.iri),
+        eq(posts.accountId, account.id),
+        eq(posts.visibility, "public"),
+        eq(posts.type, prepared.post.type),
+        isNull(posts.sharingId),
+      ),
+    )
+    .limit(1);
+  if (existing == null) throw new McpRemoteStoreConflict();
+  return existing;
+}
