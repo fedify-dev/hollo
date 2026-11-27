@@ -1,12 +1,9 @@
-import { lookup } from "node:dns";
 import { get } from "node:https";
 import { isIP } from "node:net";
 
-import {
-  isValidPublicIPv4Address,
-  isValidPublicIPv6Address,
-} from "@fedify/vocab-runtime";
 import { z } from "zod";
+
+import { lookupMcpPublicAddress } from "./mcp-public-address";
 
 const maxDocumentBytes = 32 * 1024;
 const timeoutMs = 5000;
@@ -94,32 +91,7 @@ function fetchMetadataDocument(url: URL, requestSignal: AbortSignal) {
         agent: false,
         headers: { Accept: "application/json" },
         signal,
-        // Use the address returned by this validated lookup for the actual
-        // socket, rather than resolving again after the check. TLS still
-        // authenticates the original URL's hostname.
-        lookup(hostname, options, callback) {
-          lookup(hostname, { all: true }, (error, addresses) => {
-            if (error != null) return callback(error, "", 0);
-            const first = addresses[0];
-            if (
-              first == null ||
-              !addresses.every(({ address, family }) =>
-                family === 4
-                  ? isValidPublicIPv4Address(address)
-                  : family === 6 && isValidPublicIPv6Address(address),
-              )
-            ) {
-              return callback(new Error("Non-public destination"), "", 0);
-            }
-            if (options.all) callback(null, addresses);
-            else {
-              const selected =
-                addresses.find(({ family }) => options.family === family) ??
-                first;
-              callback(null, selected.address, selected.family);
-            }
-          });
-        },
+        lookup: lookupMcpPublicAddress,
       },
       (response) => {
         response.on("error", reject);
