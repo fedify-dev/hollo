@@ -6,9 +6,11 @@ import {
 import { Hono } from "hono";
 
 import metadata from "../package.json" with { type: "json" };
-
-const resourcePath = "/mcp";
-const metadataPath = "/.well-known/oauth-protected-resource/mcp";
+import {
+  mcpIssuerPath,
+  mcpResourceMetadataPath,
+  mcpResourcePath,
+} from "./mcp-paths";
 
 export interface McpOptions {
   readonly webOrigin?: string;
@@ -28,16 +30,16 @@ export function mountMcp(app: Hono, options: McpOptions): void {
   const origin = (request: Request) =>
     options.webOrigin ?? new URL(request.url).origin;
 
-  app.get(metadataPath, (c) => {
+  app.get(mcpResourceMetadataPath, (c) => {
     const base = origin(c.req.raw);
     return c.json({
-      resource: new URL(resourcePath, base).href,
-      authorization_servers: [new URL("/", base).href],
+      resource: new URL(mcpResourcePath, base).href,
+      authorization_servers: [new URL(mcpIssuerPath, base).href],
       bearer_methods_supported: ["header"],
     });
   });
 
-  app.all(resourcePath, async (c) => {
+  app.all(mcpResourcePath, async (c) => {
     const request = c.req.raw;
     const base = origin(request);
     c.header("Cache-Control", "no-store");
@@ -47,10 +49,10 @@ export function mountMcp(app: Hono, options: McpOptions): void {
     }
     const authInfo = await options.authenticate(
       request,
-      new URL(resourcePath, base),
+      new URL(mcpResourcePath, base),
     );
     if (authInfo == null) {
-      const metadata = new URL(metadataPath, base).href;
+      const metadata = new URL(mcpResourceMetadataPath, base).href;
       c.header("WWW-Authenticate", `Bearer resource_metadata="${metadata}"`);
       return c.text("Unauthorized", 401);
     }

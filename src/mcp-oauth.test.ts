@@ -1,0 +1,186 @@
+import { createHash } from "node:crypto";
+
+import { Hono } from "hono";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { cleanDatabase } from "../tests/helpers";
+import { createAccount } from "../tests/helpers/oauth";
+import { getLoginCookie } from "../tests/helpers/web";
+import { db } from "./db";
+import { mountMcp } from "./mcp";
+import { createMcpOAuth } from "./mcp-oauth";
+import { authenticateMcpOAuthToken } from "./mcp-oauth-credentials";
+import mcpSettings from "./pages/mcp-settings";
+import { mcpOAuthClients } from "./schema";
+
+const origin = "https://hollo.test";
+const issuer = `${origin}/oauth/mcp`;
+const resource = `${origin}/mcp`;
+const callback = "https://client.test/callback";
+const verifier = "a".repeat(43);
+const challenge = createHash("sha256").update(verifier).digest("base64url");
+
+const app = new Hono().route("/", createMcpOAuth(origin));
+app.route("/settings/mcp", mcpSettings);
+mountMcp(app, { webOrigin: origin, authenticate: authenticateMcpOAuthToken });
+
+describe("MCP OAuth issuer", () => {
+  beforeEach(cleanDatabase);
+
+  it("publishes a dedicated issuer and authorizes a preregistered client", async () => {
+    const account = await createAccount();
+    const cookie = await getLoginCookie();
+    const headers = { Cookie: cookie, "Sec-Fetch-Site": "same-origin" };
+    const register = (requestHeaders: Record<string, string>) =>
+      app.request("/settings/mcp/clients", {
+        method: "POST",
+        headers: requestHeaders,
+        body: new URLSearchParams({
+          name: "Test client",
+          redirectUri: ` ${callback} `,
+        }),
+      });
+    expect((await register({ "Sec-Fetch-Site": "same-origin" })).status).toBe(
+      302,
+    );
+    expect(
+      (await register({ ...headers, "Sec-Fetch-Site": "cross-site" })).status,
+    ).toBe(403);
+    const registered = await register(headers);
+    expect(registered.status).toBe(303);
+    const [client] = await db.select().from(mcpOAuthClients);
+    expect(client.redirectUris).toEqual([callback]);
+    const clientId = client.id;
+    const meta = await app.request(
+      "/.well-known/oauth-authorization-server/oauth/mcp",
+    );
+    expect(await meta.json()).toMatchObject({
+      issuer,
+      authorization_endpoint: `${issuer}/authorize`,
+      token_endpoint: `${issuer}/token`,
+      code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"],
+    });
+    const query = {
+      client_id: clientId,
+      redirect_uri: callback,
+      resource,
+      scope: "mcp:read mcp:bookmarks",
+      response_type: "code",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state: "client-state",
+    };
+    const authorize = (params: typeof query) =>
+      `/oauth/mcp/authorize?${new URLSearchParams(params)}`;
+    const wrongCallback = await app.request(
+      authorize({ ...query, redirect_uri: "https://client.test/other" }),
+      { headers },
+    );
+    expect(wrongCallback.status).toBe(400);
+    expect(wrongCallback.headers.get("Location")).toBeNull();
+    for (const override of [
+      { resource: `${origin}/api` },
+      { scope: "read" },
+      { code_challenge_method: "plain" },
+    ]) {
+      const invalid = await app.request(authorize({ ...query, ...override }), {
+        headers,
+      });
+      expect(invalid.status).toBe(400);
+      expect(invalid.headers.get("Location")).toBeNull();
+    }
+    const consent = await app.request(authorize(query), { headers });
+    expect(consent.status).toBe(200);
+    expect(await consent.text()).toContain("client.test");
+    const decision = (value: string, requestHeaders = headers) =>
+      app.request(authorize(query), {
+        method: "POST",
+        headers: requestHeaders,
+        body: new URLSearchParams({ decision: value, account: account.id }),
+      });
+    expect((await decision("allow", { ...headers, Cookie: "" })).status).toBe(
+      302,
+    );
+    expect(
+      (await decision("allow", { ...headers, "Sec-Fetch-Site": "cross-site" }))
+        .status,
+    ).toBe(403);
+    const deny = await decision("deny");
+    const denied = new URL(deny.headers.get("Location")!);
+    expect(denied.searchParams.get("state")).toBe("client-state");
+    expect(denied.searchParams.get("error")).toBe("access_denied");
+    expect(denied.searchParams.has("code")).toBe(false);
+    const allow = await decision("allow");
+    const approved = new URL(allow.headers.get("Location")!);
+    expect(approved.searchParams.get("iss")).toBe(issuer);
+    expect(approved.searchParams.get("state")).toBe("client-state");
+    const code = approved.searchParams.get("code")!;
+    const tokenRequest = (additional: Record<string, string> = {}) =>
+      app.request("/oauth/mcp/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          client_id: clientId,
+          redirect_uri: callback,
+          resource,
+          code_verifier: verifier,
+          ...additional,
+        }),
+      });
+    expect(
+      (await tokenRequest({ client_secret: "not-supported" })).status,
+    ).toBe(400);
+    const malformed = await tokenRequest({ redirect_uri: "not a URL" });
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toEqual({ error: "invalid_request" });
+    const mismatch = await tokenRequest({ code_verifier: "b".repeat(43) });
+    expect(mismatch.status).toBe(400);
+    expect(await mismatch.json()).toEqual({ error: "invalid_grant" });
+    const token = await tokenRequest();
+    expect(token.status).toBe(200);
+    expect(token.headers.get("Cache-Control")).toBe("no-store");
+    const body = (await token.json()) as {
+      access_token: string;
+      scope: string;
+    };
+    expect(body.scope).toBe("mcp:read mcp:bookmarks");
+    expect((await tokenRequest()).status).toBe(400);
+    const connect = () =>
+      app.request("/mcp", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${body.access_token}`,
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-11-25",
+            clientInfo: { name: "test", version: "1" },
+            capabilities: {},
+          },
+        }),
+      });
+    const connection = await connect();
+    expect(connection.status).toBe(200);
+    await connection.text();
+    const revoke = (additional: Record<string, string> = {}) =>
+      app.request("/oauth/mcp/revoke", {
+        method: "POST",
+        body: new URLSearchParams({
+          client_id: clientId,
+          token: body.access_token,
+          ...additional,
+        }),
+      });
+    expect((await revoke({ client_secret: "not-supported" })).status).toBe(400);
+    const revoked = await revoke();
+    expect(revoked.status).toBe(200);
+    expect((await connect()).status).toBe(401);
+  });
+});

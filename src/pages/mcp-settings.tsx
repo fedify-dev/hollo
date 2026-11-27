@@ -18,8 +18,10 @@ import {
   manualMcpTokenInput,
   revokeManualMcpToken,
 } from "../mcp-credentials";
-import type { McpScope } from "../schema";
-import { isUuid, uuid } from "../uuid";
+import { mcpRedirectUri } from "../mcp-oauth";
+import { mcpResourcePath } from "../mcp-paths";
+import { mcpOAuthClients, type McpScope } from "../schema";
+import { isUuid, uuid, uuidv7 } from "../uuid";
 
 const path = "/settings/mcp";
 const labels: Record<McpScope, string> = {
@@ -43,6 +45,10 @@ const formSchema = manualMcpTokenInput.extend({
   account: uuid,
   lifetimeDays: z.coerce.number().int().min(1).max(365),
 });
+const clientFormSchema = z.object({
+  name: z.string().trim().min(1).max(128),
+  redirectUri: z.string().trim().pipe(mcpRedirectUri),
+});
 
 settings.get("/", async (c) => {
   const owners = await db.query.accountOwners.findMany({
@@ -54,7 +60,11 @@ settings.get("/", async (c) => {
       tokens: await listManualMcpTokens(owner.id),
     })),
   );
-  const endpoint = new URL("/mcp", WEB_ORIGIN ?? c.req.url).href;
+  const endpoint = new URL(mcpResourcePath, WEB_ORIGIN ?? c.req.url).href;
+  const clients = await db
+    .select()
+    .from(mcpOAuthClients)
+    .orderBy(mcpOAuthClients.name, mcpOAuthClients.id);
 
   return c.html(
     <DashboardLayout title="Hollo: MCP" selectedMenu="mcp">
@@ -127,6 +137,45 @@ settings.get("/", async (c) => {
             <SubmitButton>Issue token</SubmitButton>
           </form>
         )}
+        <form class={formClass} method="post" action={`${path}/clients`}>
+          <h2 class="text-lg font-semibold">Register a public OAuth client</h2>
+          <TextField
+            id="mcp-client-name"
+            name="name"
+            label="Client name"
+            required
+            maxlength={128}
+          />
+          <TextField
+            id="mcp-client-redirect"
+            name="redirectUri"
+            label="Callback URL"
+            required
+            type="url"
+            maxlength={2048}
+          />
+          <SubmitButton>Register client</SubmitButton>
+        </form>
+        {clients.length > 0 && (
+          <section class="space-y-3" aria-labelledby="mcp-clients-heading">
+            <h2 id="mcp-clients-heading" class="text-lg font-semibold">
+              Registered OAuth clients
+            </h2>
+            <ul class="space-y-3">
+              {clients.map((client) => (
+                <li class={formClass}>
+                  <strong>{client.name}</strong>
+                  <div>
+                    Client ID: <code>{client.id}</code>
+                  </div>
+                  <div class="break-all">
+                    Callback: {client.redirectUris[0]}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <section class="space-y-3" aria-labelledby="mcp-tokens-heading">
           <h2 class="text-lg font-semibold" id="mcp-tokens-heading">
             Manual tokens
@@ -170,6 +219,30 @@ settings.get("/", async (c) => {
       </div>
     </DashboardLayout>,
   );
+});
+
+settings.post("/clients", async (c) => {
+  const result = clientFormSchema.safeParse(
+    await c.req.parseBody({ all: true }),
+  );
+  if (!result.success) {
+    return c.html(
+      <DashboardLayout title="Hollo: MCP" selectedMenu="mcp">
+        <h1 class="text-2xl font-semibold">Client not registered</h1>
+        <p role="alert">
+          Enter a name and a valid HTTPS or loopback callback URL.
+        </p>
+        <a href={path}>Back to MCP settings</a>
+      </DashboardLayout>,
+      400,
+    );
+  }
+  await db.insert(mcpOAuthClients).values({
+    id: uuidv7(),
+    name: result.data.name,
+    redirectUris: [result.data.redirectUri],
+  });
+  return c.redirect(path, 303);
 });
 
 settings.post("/tokens", async (c) => {

@@ -12,6 +12,19 @@ describe("Router", () => {
     expect(endpoint.headers.get("WWW-Authenticate")).toBeNull();
     expect(discovery.status).toBe(404);
     expect((await app.request("/settings/mcp")).status).toBe(404);
+    expect(
+      (await app.request("/.well-known/oauth-authorization-server/oauth/mcp"))
+        .status,
+    ).toBe(404);
+    expect((await app.request("/oauth/mcp/authorize")).status).toBe(404);
+    for (const path of [
+      "/oauth/mcp/authorize",
+      "/oauth/mcp/token",
+      "/oauth/mcp/revoke",
+      "/settings/mcp/clients",
+    ]) {
+      expect((await app.request(path, { method: "POST" })).status).toBe(404);
+    }
   });
 
   describe("CORS Policy", () => {

@@ -17,7 +17,7 @@ describe("MCP transport", () => {
     expect(metadata.status).toBe(200);
     expect(await metadata.json()).toEqual({
       resource: `${webOrigin}/mcp`,
-      authorization_servers: [`${webOrigin}/`],
+      authorization_servers: [`${webOrigin}/oauth/mcp`],
       bearer_methods_supported: ["header"],
     });
     expect(authenticate).not.toHaveBeenCalled();

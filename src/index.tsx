@@ -14,6 +14,8 @@ import fedi from "./federation";
 import image from "./image";
 import { mountMcp } from "./mcp";
 import { authenticateManualMcpToken } from "./mcp-credentials";
+import { createMcpOAuth } from "./mcp-oauth";
+import { authenticateMcpOAuthToken } from "./mcp-oauth-credentials";
 import oauth from "./oauth";
 import oauthMetadataEndpoint from "./oauth/endpoints/metadata";
 import pages from "./pages";
@@ -71,8 +73,11 @@ app.route("/.well-known/oauth-authorization-server", oauthMetadataEndpoint);
 if (MCP_ENABLED) {
   mountMcp(app, {
     webOrigin: WEB_ORIGIN,
-    authenticate: authenticateManualMcpToken,
+    authenticate: async (request, resource) =>
+      (await authenticateManualMcpToken(request, resource)) ??
+      (await authenticateMcpOAuthToken(request, resource)),
   });
+  app.route("/", createMcpOAuth(WEB_ORIGIN));
 }
 
 async function preventSharedCollectionCaching(c: Context, next: Next) {

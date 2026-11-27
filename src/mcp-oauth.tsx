@@ -1,0 +1,266 @@
+import { eq } from "drizzle-orm";
+import { Hono } from "hono";
+import { csrf } from "hono/csrf";
+import { z } from "zod";
+
+import { DashboardLayout } from "./components/DashboardLayout";
+import { SelectField, SubmitButton } from "./components/forms";
+import { db } from "./db";
+import { loginRequired } from "./login";
+import {
+  exchangeMcpOAuthGrant,
+  issueMcpOAuthGrant,
+  revokeMcpOAuthToken,
+} from "./mcp-oauth-credentials";
+import {
+  mcpIssuerMetadataPath,
+  mcpIssuerPath,
+  mcpResourcePath,
+} from "./mcp-paths";
+import { mcpOAuthClients, mcpScopeEnum } from "./schema";
+import { isUuid, uuid } from "./uuid";
+
+const scopeSchema = z
+  .string()
+  .max(100)
+  .transform((value) => [...new Set(value.split(" "))])
+  .pipe(z.array(z.enum(mcpScopeEnum.enumValues)).min(1));
+
+export const mcpRedirectUri = z
+  .string()
+  .max(2048)
+  .refine((value) => {
+    if (value.trim() !== value || !URL.canParse(value)) return false;
+    const url = new URL(value);
+    return (
+      !value.includes("#") &&
+      url.username === "" &&
+      url.password === "" &&
+      (url.protocol === "https:" ||
+        (url.protocol === "http:" &&
+          ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)))
+    );
+  });
+
+const authorizationSchema = z.object({
+  response_type: z.literal("code"),
+  client_id: z.string().min(1).max(2048),
+  redirect_uri: mcpRedirectUri,
+  resource: z.url().max(2048),
+  scope: scopeSchema,
+  state: z.string().max(1024).optional(),
+  code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  code_challenge_method: z.literal("S256"),
+});
+
+const tokenSchema = z.object({
+  grant_type: z.literal("authorization_code"),
+  client_id: z.string().min(1).max(2048),
+  redirect_uri: mcpRedirectUri,
+  resource: z.url().max(2048),
+  code: z.string().max(128),
+  code_verifier: z.string().max(128),
+});
+
+const revocationSchema = z.object({
+  client_id: z.string().min(1).max(2048),
+  token: z.string().max(128),
+});
+
+const parameterize = (url: URL) =>
+  Object.fromEntries(
+    Array.from(url.searchParams.keys(), (key) => [
+      key,
+      url.searchParams.getAll(key).length === 1
+        ? url.searchParams.get(key)
+        : url.searchParams.getAll(key),
+    ]),
+  );
+
+export function createMcpOAuth(webOrigin?: string) {
+  const app = new Hono();
+  const origin = (url: string) => webOrigin ?? new URL(url).origin;
+  const resource = (url: string) => new URL(mcpResourcePath, origin(url));
+
+  const loadClient = async (clientId: string) => {
+    if (!isUuid(clientId)) return null;
+    const [client] = await db
+      .select()
+      .from(mcpOAuthClients)
+      .where(eq(mcpOAuthClients.id, clientId))
+      .limit(1);
+    return client ?? null;
+  };
+
+  const checkAuthorization = async (url: URL) => {
+    const result = authorizationSchema.safeParse(parameterize(url));
+    if (!result.success || result.data.resource !== resource(url.href).href) {
+      return null;
+    }
+    const client = await loadClient(result.data.client_id);
+    if (
+      client == null ||
+      !client.redirectUris.includes(result.data.redirect_uri)
+    ) {
+      return null;
+    }
+    return { data: result.data, client };
+  };
+
+  app.get(mcpIssuerMetadataPath, (c) => {
+    const issuer = new URL(mcpIssuerPath, origin(c.req.url));
+    return c.json({
+      issuer: issuer.href,
+      authorization_endpoint: `${issuer.href}/authorize`,
+      token_endpoint: `${issuer.href}/token`,
+      revocation_endpoint: `${issuer.href}/revoke`,
+      scopes_supported: mcpScopeEnum.enumValues,
+      response_types_supported: ["code"],
+      grant_types_supported: ["authorization_code"],
+      token_endpoint_auth_methods_supported: ["none"],
+      revocation_endpoint_auth_methods_supported: ["none"],
+      code_challenge_methods_supported: ["S256"],
+    });
+  });
+
+  app.get(`${mcpIssuerPath}/authorize`, loginRequired, async (c) => {
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    const request = new URL(c.req.url);
+    const authorization = await checkAuthorization(request);
+    if (authorization == null) return c.json({ error: "invalid_request" }, 400);
+    const { data, client } = authorization;
+    const owners = await db.query.accountOwners.findMany({
+      orderBy: { handle: "asc" },
+    });
+    return c.html(
+      <DashboardLayout title="Hollo: Authorize MCP" selectedMenu="mcp">
+        <div class="space-y-4">
+          <h1 class="text-2xl font-semibold">Authorize {client.name}</h1>
+          <p>
+            After your decision, your browser returns to{" "}
+            {new URL(data.redirect_uri).host}.
+          </p>
+          <p>The client requests these permissions:</p>
+          <ul class="list-disc ps-6">
+            {data.scope.map((scope) => (
+              <li>
+                {scope === "mcp:read"
+                  ? "Search and look up public posts and accounts"
+                  : scope === "mcp:bookmarks"
+                    ? "Read your bookmarks containing public posts"
+                    : "Read your home and list timelines containing public posts"}
+              </li>
+            ))}
+          </ul>
+          <form
+            method="post"
+            action={`${mcpIssuerPath}/authorize${request.search}`}
+            class="space-y-3"
+          >
+            <SelectField id="mcp-owner" name="account" label="Account" required>
+              {owners.map((owner) => (
+                <option value={owner.id}>{owner.handle}</option>
+              ))}
+            </SelectField>
+            <div class="flex flex-wrap gap-3">
+              <SubmitButton
+                name="decision"
+                value="allow"
+                disabled={owners.length === 0}
+              >
+                Allow
+              </SubmitButton>
+              <SubmitButton name="decision" value="deny" variant="secondary">
+                Deny
+              </SubmitButton>
+            </div>
+          </form>
+        </div>
+      </DashboardLayout>,
+    );
+  });
+
+  app.post(`${mcpIssuerPath}/authorize`, csrf(), loginRequired, async (c) => {
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    const authorization = await checkAuthorization(new URL(c.req.url));
+    if (authorization == null) return c.json({ error: "invalid_request" }, 400);
+    const form = await c.req.parseBody({ all: true });
+    const { data } = authorization;
+    const redirect = new URL(data.redirect_uri);
+    redirect.searchParams.delete("state");
+    redirect.searchParams.delete("code");
+    redirect.searchParams.delete("error");
+    redirect.searchParams.set(
+      "iss",
+      new URL(mcpIssuerPath, origin(c.req.url)).href,
+    );
+    if (data.state != null) redirect.searchParams.set("state", data.state);
+    if (form.decision === "deny") {
+      redirect.searchParams.set("error", "access_denied");
+    } else if (form.decision === "allow") {
+      const ownerId = uuid.safeParse(form.account);
+      if (!ownerId.success) return c.json({ error: "invalid_request" }, 400);
+      const owner = await db.query.accountOwners.findFirst({
+        where: { id: { eq: ownerId.data } },
+      });
+      if (owner == null) return c.json({ error: "invalid_request" }, 400);
+      const code = await issueMcpOAuthGrant({
+        accountOwnerId: owner.id,
+        clientId: data.client_id,
+        redirectUri: data.redirect_uri,
+        resource: data.resource,
+        challenge: data.code_challenge,
+        scopes: data.scope,
+      });
+      redirect.searchParams.set("code", code);
+    } else {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+    return c.redirect(redirect.href, 303);
+  });
+
+  app.post(`${mcpIssuerPath}/token`, async (c) => {
+    c.header("Cache-Control", "no-store");
+    c.header("Pragma", "no-cache");
+    const form = await c.req.parseBody({ all: true });
+    if (c.req.header("Authorization") != null || form.client_secret != null) {
+      return c.json({ error: "invalid_client" }, 400);
+    }
+    const result = tokenSchema.safeParse(form);
+    if (!result.success || result.data.resource !== resource(c.req.url).href) {
+      return c.json({ error: "invalid_request" }, 400);
+    }
+    const data = result.data;
+    const token = await exchangeMcpOAuthGrant({
+      code: data.code,
+      verifier: data.code_verifier,
+      clientId: data.client_id,
+      redirectUri: data.redirect_uri,
+      resource: data.resource,
+    });
+    if (token == null) return c.json({ error: "invalid_grant" }, 400);
+    return c.json({
+      access_token: token.accessToken,
+      token_type: "Bearer",
+      expires_in: token.expiresIn,
+      scope: token.scopes.join(" "),
+    });
+  });
+
+  app.post(`${mcpIssuerPath}/revoke`, async (c) => {
+    c.header("Cache-Control", "no-store");
+    const form = await c.req.parseBody({ all: true });
+    if (c.req.header("Authorization") != null || form.client_secret != null) {
+      return c.json({ error: "invalid_client" }, 400);
+    }
+    const result = revocationSchema.safeParse(form);
+    if (!result.success) return c.json({ error: "invalid_request" }, 400);
+    const { token, client_id } = result.data;
+    await revokeMcpOAuthToken(token, client_id, resource(c.req.url));
+    return c.body(null, 200);
+  });
+
+  return app;
+}

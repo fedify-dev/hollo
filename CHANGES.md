@@ -157,7 +157,7 @@ To be released.
 
  -  Added an opt-in Model Context Protocol (MCP) endpoint at `/mcp`.  Set
     `MCP=true` to enable it and open **MCP** in the dashboard to issue or
-    revoke manual access tokens.  [[#707]]
+    revoke manual access tokens or preregister an OAuth client.  [[#707]]
 
  -  Added `from:me` to search posts from the account you're signed in to.
     To search for posts by accounts with the username `me`, use `from:@me`.
