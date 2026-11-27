@@ -1,6 +1,6 @@
 import { and, eq, notExists, sql } from "drizzle-orm";
 
-import { db } from "./db";
+import { db, type DatabaseLike } from "./db";
 import { mcpPostObservations, type posts } from "./schema";
 
 export function isMcpPostVisible(iri: typeof posts.iri) {
@@ -30,9 +30,10 @@ export async function recordMcpPostObservation(
   iri: string,
   startedAt: string,
   suppressed: boolean,
+  database: DatabaseLike = db,
 ) {
   if (suppressed) {
-    await db
+    await database
       .insert(mcpPostObservations)
       .values({ iri, startedAt, suppressed: true })
       .onConflictDoUpdate({
@@ -47,7 +48,7 @@ export async function recordMcpPostObservation(
   } else {
     // A successful observation is recorded only for objects with a denial
     // history. An older lookup cannot clear a newer denial.
-    await db
+    await database
       .update(mcpPostObservations)
       .set({ startedAt, suppressed: false })
       .where(
