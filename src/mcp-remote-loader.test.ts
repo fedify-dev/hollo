@@ -63,7 +63,7 @@ describe("MCP remote document loader", () => {
 
   it("uses the connection validator and enforces default transport status and size", async () => {
     for (const [statusCode, body, expected] of [
-      [302, "", { reason: "response", status: 302 }],
+      [302, "", { reason: "response", status: 302, responseUrl: post }],
       [200, " ".repeat(512 * 1024 + 1), { reason: "size" }],
     ] as const) {
       respond(

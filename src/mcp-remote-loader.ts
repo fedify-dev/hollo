@@ -22,6 +22,7 @@ export class McpRemoteLoadError extends Error {
   constructor(
     readonly reason: Failure,
     readonly status?: number,
+    readonly responseUrl?: string,
   ) {
     super("Remote document unavailable.");
   }
@@ -84,7 +85,7 @@ function fetchDocument(
         const status = incoming.statusCode;
         if (status !== 200) {
           request.destroy();
-          reject(new McpRemoteLoadError("response", status));
+          reject(new McpRemoteLoadError("response", status, url.href));
           return;
         }
         if (
