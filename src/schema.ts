@@ -542,6 +542,16 @@ export const mcpOAuthTokens = pgTable(
   (table) => [index().on(table.accountOwnerId), index().on(table.expires)],
 );
 
+// MCP-only observations do not change Mastodon's API or the stored post.
+export const mcpPostObservations = pgTable("mcp_post_observations", {
+  iri: text("iri").primaryKey(),
+  suppressed: boolean("suppressed").notNull(),
+  startedAt: timestamp("started_at", {
+    withTimezone: true,
+    mode: "string",
+  }).notNull(),
+});
+
 export const postTypeEnum = pgEnum("post_type", [
   "Article",
   "Note",
