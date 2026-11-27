@@ -11,6 +11,7 @@ describe("Router", () => {
     expect(endpoint.status).toBe(404);
     expect(endpoint.headers.get("WWW-Authenticate")).toBeNull();
     expect(discovery.status).toBe(404);
+    expect((await app.request("/settings/mcp")).status).toBe(404);
   });
 
   describe("CORS Policy", () => {

@@ -156,7 +156,8 @@ To be released.
     algorithms.  \[[GHSA-2g3p-m8c9-hhwh], [GHSA-j3h4-m3m2-7p7j]]
 
  -  Added an opt-in Model Context Protocol (MCP) endpoint at `/mcp`.  Set
-    `MCP=true` to enable it.  [[#707]]
+    `MCP=true` to enable it and open **MCP** in the dashboard to issue or
+    revoke manual access tokens.  [[#707]]
 
  -  Added `from:me` to search posts from the account you're signed in to.
     To search for posts by accounts with the username `me`, use `from:@me`.

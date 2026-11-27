@@ -1,0 +1,230 @@
+import { Hono } from "hono";
+import { csrf } from "hono/csrf";
+import { z } from "zod";
+
+import { DashboardLayout } from "../components/DashboardLayout";
+import {
+  CheckboxField,
+  SelectField,
+  SubmitButton,
+  TextField,
+} from "../components/forms";
+import { db } from "../db";
+import { WEB_ORIGIN } from "../env";
+import { loginRequired } from "../login";
+import {
+  issueManualMcpToken,
+  listManualMcpTokens,
+  manualMcpTokenInput,
+  revokeManualMcpToken,
+} from "../mcp-credentials";
+import type { McpScope } from "../schema";
+import { isUuid, uuid } from "../uuid";
+
+const path = "/settings/mcp";
+const labels: Record<McpScope, string> = {
+  "mcp:read": "Search and look up public posts and accounts",
+  "mcp:bookmarks": "Read bookmarks containing public posts",
+  "mcp:timelines": "Read home and list timelines containing public posts",
+};
+const formClass =
+  "rounded-md border border-neutral-300 p-4 dark:border-neutral-700 space-y-3";
+
+const settings = new Hono();
+settings.use(csrf());
+settings.use(loginRequired);
+settings.use(async (c, next) => {
+  c.header("Cache-Control", "no-store");
+  c.header("Referrer-Policy", "no-referrer");
+  await next();
+});
+
+const formSchema = manualMcpTokenInput.extend({
+  account: uuid,
+  lifetimeDays: z.coerce.number().int().min(1).max(365),
+});
+
+settings.get("/", async (c) => {
+  const owners = await db.query.accountOwners.findMany({
+    orderBy: { handle: "asc" },
+  });
+  const items = await Promise.all(
+    owners.map(async (owner) => ({
+      owner,
+      tokens: await listManualMcpTokens(owner.id),
+    })),
+  );
+  const endpoint = new URL("/mcp", WEB_ORIGIN ?? c.req.url).href;
+
+  return c.html(
+    <DashboardLayout title="Hollo: MCP" selectedMenu="mcp">
+      <div class="space-y-6">
+        <h1 class="text-2xl font-semibold">MCP</h1>
+        <div class="space-y-2">
+          <TextField
+            id="mcp-url"
+            name="endpoint"
+            label="Connection URL"
+            readonly
+            value={endpoint}
+          />
+          <p>
+            Authorized clients receive the data they request. Bookmarks and
+            timelines can reveal private choices even when the posts are public.
+            Hollo does not call an AI model itself.
+          </p>
+          <p>
+            Turning MCP off blocks connections without revoking tokens. An
+            unexpired token works again when MCP is turned back on unless you
+            revoke it.
+          </p>
+        </div>
+        {owners.length === 0 ? (
+          <p>Create a local account before issuing a token.</p>
+        ) : (
+          <form class={formClass} method="post" action={`${path}/tokens`}>
+            <h2 class="text-lg font-semibold">Issue a manual token</h2>
+            <SelectField
+              id="mcp-account"
+              name="account"
+              label="Account (required)"
+              required
+            >
+              {owners.map((owner) => (
+                <option value={owner.id}>{owner.handle}</option>
+              ))}
+            </SelectField>
+            <TextField
+              id="mcp-name"
+              name="name"
+              label="Name"
+              labelExtra="required"
+              maxlength={128}
+              required
+            />
+            <TextField
+              id="mcp-lifetime"
+              name="lifetimeDays"
+              label="Expires after (days)"
+              labelExtra="required"
+              type="number"
+              min={1}
+              max={365}
+              value={30}
+              required
+            />
+            <fieldset class="space-y-2">
+              <legend>Permissions (select at least one)</legend>
+              {Object.entries(labels).map(([scope, label]) => (
+                <CheckboxField
+                  id={`scope-${scope}`}
+                  name="scopes"
+                  value={scope}
+                  label={label}
+                />
+              ))}
+            </fieldset>
+            <SubmitButton>Issue token</SubmitButton>
+          </form>
+        )}
+        <section class="space-y-3" aria-labelledby="mcp-tokens-heading">
+          <h2 class="text-lg font-semibold" id="mcp-tokens-heading">
+            Manual tokens
+          </h2>
+          {items.every(({ tokens }) => tokens.length === 0) && (
+            <p>No tokens have been issued.</p>
+          )}
+          {items.flatMap(({ owner, tokens }) =>
+            tokens.map((token) => (
+              <article class={formClass}>
+                <h3 class="font-semibold">{token.name}</h3>
+                <p>{owner.handle}</p>
+                <p>{token.scopes.map((scope) => labels[scope]).join("; ")}</p>
+                <p>
+                  {token.revoked != null
+                    ? "Revoked"
+                    : token.expires.getTime() <= Date.now()
+                      ? "Expired"
+                      : "Expires"}{" "}
+                  <time
+                    datetime={(token.revoked ?? token.expires).toISOString()}
+                  >
+                    {(token.revoked ?? token.expires).toISOString()}
+                  </time>
+                </p>
+                {token.revoked == null && (
+                  <form
+                    method="post"
+                    action={`${path}/tokens/${token.id}/revoke`}
+                  >
+                    <input type="hidden" name="account" value={owner.id} />
+                    <SubmitButton variant="danger">
+                      Revoke <span class="sr-only">{token.name}</span>
+                    </SubmitButton>
+                  </form>
+                )}
+              </article>
+            )),
+          )}
+        </section>
+      </div>
+    </DashboardLayout>,
+  );
+});
+
+settings.post("/tokens", async (c) => {
+  const data = await c.req.parseBody({ all: true });
+  const checked = formSchema.safeParse({
+    ...data,
+    scopes: [data.scopes ?? []].flat(),
+  });
+  const owner = checked.success
+    ? await db.query.accountOwners.findFirst({
+        where: { id: { eq: checked.data.account } },
+      })
+    : null;
+  if (!checked.success || owner == null) {
+    return c.html(
+      <DashboardLayout title="Hollo: MCP" selectedMenu="mcp">
+        <h1 class="text-2xl font-semibold">Token not issued</h1>
+        <p role="alert">
+          Choose an account, enter a name, set a lifetime of 1–365 days, and
+          select at least one permission.
+        </p>
+        <a href={path}>Back to MCP settings</a>
+      </DashboardLayout>,
+      400,
+    );
+  }
+  const { secret } = await issueManualMcpToken(owner.id, checked.data);
+  return c.html(
+    <DashboardLayout title="Hollo: MCP token" selectedMenu="mcp">
+      <div class="space-y-3">
+        <h1 class="text-2xl font-semibold">MCP token issued</h1>
+        <p id="mcp-secret-help">
+          Copy this token now. Hollo cannot show it again. Send it as a bearer
+          token in your client's Authorization header.
+        </p>
+        <TextField
+          id="mcp-secret"
+          name="token"
+          label="Bearer token"
+          aria-describedby="mcp-secret-help"
+          readonly
+          value={secret}
+        />
+        <a href={path}>Back to MCP settings</a>
+      </div>
+    </DashboardLayout>,
+  );
+});
+
+settings.post("/tokens/:id/revoke", async (c) => {
+  const id = c.req.param("id");
+  const owner = uuid.safeParse((await c.req.parseBody()).account);
+  if (!isUuid(id) || !owner.success) return c.notFound();
+  await revokeManualMcpToken(owner.data, id);
+  return c.redirect(path, 303);
+});
+
+export default settings;

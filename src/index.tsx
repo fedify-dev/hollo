@@ -13,6 +13,7 @@ import { MCP_ENABLED, WEB_ORIGIN } from "./env";
 import fedi from "./federation";
 import image from "./image";
 import { mountMcp } from "./mcp";
+import { authenticateManualMcpToken } from "./mcp-credentials";
 import oauth from "./oauth";
 import oauthMetadataEndpoint from "./oauth/endpoints/metadata";
 import pages from "./pages";
@@ -68,8 +69,10 @@ app.use("/oauth/userinfo", CorsPolicy(["GET", "POST"]));
 app.route("/.well-known/oauth-authorization-server", oauthMetadataEndpoint);
 
 if (MCP_ENABLED) {
-  // Until MCP credential issuance is wired, the endpoint fails closed.
-  mountMcp(app, { webOrigin: WEB_ORIGIN, authenticate: async () => null });
+  mountMcp(app, {
+    webOrigin: WEB_ORIGIN,
+    authenticate: authenticateManualMcpToken,
+  });
 }
 
 async function preventSharedCollectionCaching(c: Context, next: Next) {

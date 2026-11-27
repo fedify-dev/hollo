@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { trimTrailingSlash } from "hono/trailing-slash";
 
+import { MCP_ENABLED } from "../env";
 import accounts from "./accounts";
 import auth from "./auth";
 import emojis from "./emojis";
@@ -8,6 +9,7 @@ import federation from "./federation";
 import home from "./home";
 import login from "./login";
 import logout from "./logout";
+import mcpSettings from "./mcp-settings";
 import profile from "./profile";
 import setup from "./setup";
 import tags from "./tags";
@@ -27,5 +29,6 @@ page.route("/emojis", emojis);
 page.route("/federation", federation);
 page.route("/thumbnail_cleanup", thumbnail_cleanup);
 page.route("/tags", tags);
+if (MCP_ENABLED) page.route("/settings/mcp", mcpSettings);
 
 export default page;

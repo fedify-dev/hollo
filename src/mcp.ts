@@ -12,7 +12,7 @@ const metadataPath = "/.well-known/oauth-protected-resource/mcp";
 
 export interface McpOptions {
   readonly webOrigin?: string;
-  authenticate(request: Request): Promise<AuthInfo | null>;
+  authenticate(request: Request, resource: URL): Promise<AuthInfo | null>;
 }
 
 export function mountMcp(app: Hono, options: McpOptions): void {
@@ -45,7 +45,10 @@ export function mountMcp(app: Hono, options: McpOptions): void {
     if (requestOrigin != null && requestOrigin !== base) {
       return c.text("Forbidden", 403);
     }
-    const authInfo = await options.authenticate(request);
+    const authInfo = await options.authenticate(
+      request,
+      new URL(resourcePath, base),
+    );
     if (authInfo == null) {
       const metadata = new URL(metadataPath, base).href;
       c.header("WWW-Authenticate", `Bearer resource_metadata="${metadata}"`);

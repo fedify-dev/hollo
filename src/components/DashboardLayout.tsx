@@ -1,6 +1,7 @@
 import type { PropsWithChildren } from "hono/jsx";
 
 import metadata from "../../package.json";
+import { MCP_ENABLED } from "../env";
 import { Layout, type LayoutProps } from "./Layout";
 
 export type Menu =
@@ -8,7 +9,8 @@ export type Menu =
   | "emojis"
   | "federation"
   | "thumbnail_cleanup"
-  | "auth";
+  | "auth"
+  | "mcp";
 
 export interface DashboardLayoutProps extends LayoutProps {
   selectedMenu?: Menu;
@@ -31,6 +33,8 @@ const NAV_ITEMS: NavItem[] = [
   },
   { menu: "auth", href: "/auth", label: "Auth" },
 ];
+if (MCP_ENABLED)
+  NAV_ITEMS.push({ menu: "mcp", href: "/settings/mcp", label: "MCP" });
 
 export function DashboardLayout(
   props: PropsWithChildren<DashboardLayoutProps>,
