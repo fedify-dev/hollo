@@ -3,6 +3,16 @@ import { describe, expect, it } from "vitest";
 import app from "./index";
 
 describe("Router", () => {
+  it("does not expose MCP by default", async () => {
+    const endpoint = await app.request("/mcp", { method: "POST" });
+    const discovery = await app.request(
+      "/.well-known/oauth-protected-resource/mcp",
+    );
+    expect(endpoint.status).toBe(404);
+    expect(endpoint.headers.get("WWW-Authenticate")).toBeNull();
+    expect(discovery.status).toBe(404);
+  });
+
   describe("CORS Policy", () => {
     // Note: The API CORS Policy is defined in src/api/index.ts
 

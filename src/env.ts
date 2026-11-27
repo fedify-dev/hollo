@@ -79,6 +79,8 @@ if (rawWebOrigin != null && rawWebOrigin !== "") {
 
 export const HANDLE_HOST = handleHostSet ? rawHandleHost : undefined;
 export const WEB_ORIGIN = normalizedWebOrigin;
+// oxlint-disable-next-line typescript/dot-notation
+export const MCP_ENABLED = process.env["MCP"] === "true";
 export const FEDIFY_ORIGIN =
   HANDLE_HOST != null && WEB_ORIGIN != null
     ? { handleHost: HANDLE_HOST, webOrigin: WEB_ORIGIN }

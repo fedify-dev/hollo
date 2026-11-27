@@ -9,8 +9,10 @@ import { HTTPException } from "hono/http-exception";
 
 import api from "./api";
 import { isRequestAbortError } from "./db-cancel";
+import { MCP_ENABLED, WEB_ORIGIN } from "./env";
 import fedi from "./federation";
 import image from "./image";
+import { mountMcp } from "./mcp";
 import oauth from "./oauth";
 import oauthMetadataEndpoint from "./oauth/endpoints/metadata";
 import pages from "./pages";
@@ -64,6 +66,11 @@ app.use("/oauth/revoke", CorsPolicy(["POST"]));
 app.use("/oauth/userinfo", CorsPolicy(["GET", "POST"]));
 
 app.route("/.well-known/oauth-authorization-server", oauthMetadataEndpoint);
+
+if (MCP_ENABLED) {
+  // Until MCP credential issuance is wired, the endpoint fails closed.
+  mountMcp(app, { webOrigin: WEB_ORIGIN, authenticate: async () => null });
+}
 
 async function preventSharedCollectionCaching(c: Context, next: Next) {
   await next();

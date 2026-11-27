@@ -155,6 +155,9 @@ To be released.
     14 adds post-quantum ML-DSA passkey support on runtimes that provide the
     algorithms.  \[[GHSA-2g3p-m8c9-hhwh], [GHSA-j3h4-m3m2-7p7j]]
 
+ -  Added an opt-in Model Context Protocol (MCP) endpoint at `/mcp`.  Set
+    `MCP=true` to enable it.  [[#707]]
+
  -  Added `from:me` to search posts from the account you're signed in to.
     To search for posts by accounts with the username `me`, use `from:@me`.
     [[#702], [#703]]
@@ -227,6 +230,7 @@ To be released.
 [#680]: https://github.com/fedify-dev/hollo/pull/680
 [#702]: https://github.com/fedify-dev/hollo/issues/702
 [#703]: https://github.com/fedify-dev/hollo/pull/703
+[#707]: https://github.com/fedify-dev/hollo/issues/707
 
 
 Version 0.9.26
