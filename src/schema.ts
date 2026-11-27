@@ -474,6 +474,34 @@ export const accessTokens = pgTable(
 export type AccessToken = typeof accessTokens.$inferSelect;
 export type NewAccessToken = typeof accessTokens.$inferInsert;
 
+export const mcpScopeEnum = pgEnum("mcp_scope", [
+  "mcp:read",
+  "mcp:bookmarks",
+  "mcp:timelines",
+]);
+
+export type McpScope = (typeof mcpScopeEnum.enumValues)[number];
+
+export const mcpManualTokens = pgTable(
+  "mcp_manual_tokens",
+  {
+    id: uuid("id").$type<Uuid>().primaryKey(),
+    hash: text("hash").notNull().unique(),
+    name: varchar("name", { length: 128 }).notNull(),
+    accountOwnerId: uuid("account_owner_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => accountOwners.id, { onDelete: "cascade" }),
+    scopes: mcpScopeEnum("scopes").array().notNull(),
+    created: timestamp("created", { withTimezone: true })
+      .notNull()
+      .default(currentTimestamp),
+    expires: timestamp("expires", { withTimezone: true }).notNull(),
+    revoked: timestamp("revoked", { withTimezone: true }),
+  },
+  (table) => [index().on(table.accountOwnerId, table.created, table.id)],
+);
+
 export const postTypeEnum = pgEnum("post_type", [
   "Article",
   "Note",
