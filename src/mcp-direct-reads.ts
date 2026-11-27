@@ -23,14 +23,14 @@ import {
 } from "./mcp-remote-write";
 import type { Uuid } from "./uuid";
 
-type Context = {
+export type McpReadContext = {
   owner: Uuid;
   local: URL;
   signal: AbortSignal;
   authorize: (database: DatabaseLike) => Promise<boolean>;
 };
 
-function remoteUrl(value: string, local: URL) {
+export function mcpRemoteUrl(value: string, local: URL) {
   if (!URL.canParse(value)) return null;
   const url = new URL(value);
   if (
@@ -46,7 +46,7 @@ function remoteUrl(value: string, local: URL) {
 }
 
 function remoteAccountIdentifier(value: string, local: URL) {
-  if (URL.canParse(value)) return remoteUrl(value, local)?.href ?? null;
+  if (URL.canParse(value)) return mcpRemoteUrl(value, local)?.href ?? null;
   const host = value.slice(value.lastIndexOf("@") + 1).toLowerCase();
   if (host === local.hostname || host === FEDIFY_ORIGIN?.handleHost)
     return null;
@@ -60,14 +60,14 @@ function matchesLookupOrigin(identifier: string, iri: string) {
   );
 }
 
-async function check(context: Context) {
+export async function checkMcpReadAccess(context: McpReadContext) {
   context.signal.throwIfAborted();
   if (!(await context.authorize(db))) throw new McpRemoteWriteUnauthorized();
   context.signal.throwIfAborted();
 }
 
-async function suppressStoredPost(
-  context: Context,
+export async function suppressStoredMcpPost(
+  context: McpReadContext,
   iri: string,
   startedAt: string,
 ) {
@@ -97,8 +97,12 @@ async function suppressStoredPost(
 export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
   const localReads = createMcpLocalReads(isMcpPostVisible);
   return {
-    async getAccount(context: Context, identifier: string, refresh = false) {
-      await check(context);
+    async getAccount(
+      context: McpReadContext,
+      identifier: string,
+      refresh = false,
+    ) {
+      await checkMcpReadAccess(context);
       const match = await localReads.getAccount(context.owner, identifier);
       const cached =
         match != null && matchesLookupOrigin(identifier, match.iri)
@@ -109,15 +113,15 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
         context.local,
       );
       if ((cached != null && !refresh) || target == null) {
-        await check(context);
+        await checkMcpReadAccess(context);
         return cached;
       }
       const loader = makeLoader(context.signal);
       const observed = await observeMcpRemoteActor(loader, target, cached?.iri);
-      await check(context);
+      await checkMcpReadAccess(context);
       if (
         observed?.actor.id == null ||
-        remoteUrl(observed.actor.id.href, context.local) == null
+        mcpRemoteUrl(observed.actor.id.href, context.local) == null
       )
         return null;
       const iri = observed.actor.id.href;
@@ -140,7 +144,7 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
       if (visible == null || (cached != null && cached.id !== visible.id))
         return null;
       if (prepared == null) {
-        await check(context);
+        await checkMcpReadAccess(context);
         return refresh ? null : visible;
       }
       const result = {
@@ -151,20 +155,24 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
         url: prepared.url ?? iri,
         bio: await extractText(prepared.bioHtml ?? null),
       };
-      await check(context);
+      await checkMcpReadAccess(context);
       return result;
     },
 
-    async getPost(context: Context, identifier: string, refresh = false) {
-      await check(context);
+    async getPost(
+      context: McpReadContext,
+      identifier: string,
+      refresh = false,
+    ) {
+      await checkMcpReadAccess(context);
       const match = await localReads.getPost(context.owner, identifier);
       const cached =
         match != null && matchesLookupOrigin(identifier, match.iri)
           ? match
           : null;
-      const target = remoteUrl(cached?.iri ?? identifier, context.local);
+      const target = mcpRemoteUrl(cached?.iri ?? identifier, context.local);
       if ((cached != null && !refresh) || target == null) {
-        await check(context);
+        await checkMcpReadAccess(context);
         return cached == null ? null : { post: cached, stale: false };
       }
 
@@ -186,27 +194,27 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
         target.href,
         canonicalIri,
       );
-      await check(context);
+      await checkMcpReadAccess(context);
       if (observed.kind === "temporary" && cached != null) {
         const current = await localReads.getPost(context.owner, cached.iri);
-        await check(context);
+        await checkMcpReadAccess(context);
         return current?.id === cached.id
           ? { post: current, stale: true }
           : null;
       }
       if (observed.kind === "non_public" && canonicalIri != null) {
-        await suppressStoredPost(context, canonicalIri, startedAt);
+        await suppressStoredMcpPost(context, canonicalIri, startedAt);
         return null;
       }
       if (observed.kind !== "public" || observed.object.id == null) return null;
       const iri = observed.object.id.href;
       // A display URL can discover an IRI, but cannot restore exposure.
       if (iri !== target.href) {
-        if (remoteUrl(iri, context.local) == null) return null;
+        if (mcpRemoteUrl(iri, context.local) == null) return null;
         observed = await observeMcpRemotePost(loader, iri, iri);
-        await check(context);
+        await checkMcpReadAccess(context);
         if (observed.kind === "non_public") {
-          await suppressStoredPost(context, iri, startedAt);
+          await suppressStoredMcpPost(context, iri, startedAt);
         }
         if (observed.kind !== "public") return null;
       }
@@ -214,7 +222,7 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
       if (
         attribution == null ||
         attribution.origin !== new URL(iri).origin ||
-        remoteUrl(attribution.href, context.local) == null
+        mcpRemoteUrl(attribution.href, context.local) == null
       )
         return null;
       const author = await observeMcpRemoteActor(
@@ -222,7 +230,7 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
         attribution.href,
         attribution.href,
       );
-      await check(context);
+      await checkMcpReadAccess(context);
       if (author == null) return null;
       const prepared = prepareMcpRemotePost(
         context.local,
@@ -263,7 +271,7 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
         published,
         text: await extractText(prepared.post.contentHtml ?? null),
       };
-      await check(context);
+      await checkMcpReadAccess(context);
       return { post, stale: false };
     },
   };
