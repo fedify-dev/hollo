@@ -12,13 +12,13 @@ import {
 import { db } from "../db";
 import { WEB_ORIGIN } from "../env";
 import { loginRequired } from "../login";
+import { mcpRedirectUri } from "../mcp-client-metadata";
 import {
   issueManualMcpToken,
   listManualMcpTokens,
   manualMcpTokenInput,
   revokeManualMcpToken,
 } from "../mcp-credentials";
-import { mcpRedirectUri } from "../mcp-oauth";
 import { mcpResourcePath } from "../mcp-paths";
 import { mcpOAuthClients, type McpScope } from "../schema";
 import { isUuid, uuid, uuidv7 } from "../uuid";

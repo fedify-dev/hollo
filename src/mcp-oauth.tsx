@@ -7,6 +7,7 @@ import { DashboardLayout } from "./components/DashboardLayout";
 import { SelectField, SubmitButton } from "./components/forms";
 import { db } from "./db";
 import { loginRequired } from "./login";
+import { loadMcpClientMetadata, mcpRedirectUri } from "./mcp-client-metadata";
 import {
   exchangeMcpOAuthGrant,
   issueMcpOAuthGrant,
@@ -25,22 +26,6 @@ const scopeSchema = z
   .max(100)
   .transform((value) => [...new Set(value.split(" "))])
   .pipe(z.array(z.enum(mcpScopeEnum.enumValues)).min(1));
-
-export const mcpRedirectUri = z
-  .string()
-  .max(2048)
-  .refine((value) => {
-    if (value.trim() !== value || !URL.canParse(value)) return false;
-    const url = new URL(value);
-    return (
-      !value.includes("#") &&
-      url.username === "" &&
-      url.password === "" &&
-      (url.protocol === "https:" ||
-        (url.protocol === "http:" &&
-          ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)))
-    );
-  });
 
 const authorizationSchema = z.object({
   response_type: z.literal("code"),
@@ -77,13 +62,16 @@ const parameterize = (url: URL) =>
     ]),
   );
 
-export function createMcpOAuth(webOrigin?: string) {
+export function createMcpOAuth(
+  webOrigin?: string,
+  loadMetadata = loadMcpClientMetadata,
+) {
   const app = new Hono();
   const origin = (url: string) => webOrigin ?? new URL(url).origin;
   const resource = (url: string) => new URL(mcpResourcePath, origin(url));
 
-  const loadClient = async (clientId: string) => {
-    if (!isUuid(clientId)) return null;
+  const loadClient = async (clientId: string, signal: AbortSignal) => {
+    if (!isUuid(clientId)) return await loadMetadata(clientId, signal);
     const [client] = await db
       .select()
       .from(mcpOAuthClients)
@@ -92,12 +80,12 @@ export function createMcpOAuth(webOrigin?: string) {
     return client ?? null;
   };
 
-  const checkAuthorization = async (url: URL) => {
+  const checkAuthorization = async (url: URL, signal: AbortSignal) => {
     const result = authorizationSchema.safeParse(parameterize(url));
     if (!result.success || result.data.resource !== resource(url.href).href) {
       return null;
     }
-    const client = await loadClient(result.data.client_id);
+    const client = await loadClient(result.data.client_id, signal);
     if (
       client == null ||
       !client.redirectUris.includes(result.data.redirect_uri)
@@ -120,6 +108,7 @@ export function createMcpOAuth(webOrigin?: string) {
       token_endpoint_auth_methods_supported: ["none"],
       revocation_endpoint_auth_methods_supported: ["none"],
       code_challenge_methods_supported: ["S256"],
+      client_id_metadata_document_supported: true,
     });
   });
 
@@ -127,7 +116,7 @@ export function createMcpOAuth(webOrigin?: string) {
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
     const request = new URL(c.req.url);
-    const authorization = await checkAuthorization(request);
+    const authorization = await checkAuthorization(request, c.req.raw.signal);
     if (authorization == null) return c.json({ error: "invalid_request" }, 400);
     const { data, client } = authorization;
     const owners = await db.query.accountOwners.findMany({
@@ -137,6 +126,11 @@ export function createMcpOAuth(webOrigin?: string) {
       <DashboardLayout title="Hollo: Authorize MCP" selectedMenu="mcp">
         <div class="space-y-4">
           <h1 class="text-2xl font-semibold">Authorize {client.name}</h1>
+          {!isUuid(data.client_id) && (
+            <p class="break-all">
+              Published client ID: <code>{data.client_id}</code>
+            </p>
+          )}
           <p>
             After your decision, your browser returns to{" "}
             {new URL(data.redirect_uri).host}.
@@ -184,7 +178,10 @@ export function createMcpOAuth(webOrigin?: string) {
   app.post(`${mcpIssuerPath}/authorize`, csrf(), loginRequired, async (c) => {
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
-    const authorization = await checkAuthorization(new URL(c.req.url));
+    const authorization = await checkAuthorization(
+      new URL(c.req.url),
+      c.req.raw.signal,
+    );
     if (authorization == null) return c.json({ error: "invalid_request" }, 400);
     const form = await c.req.parseBody({ all: true });
     const { data } = authorization;
