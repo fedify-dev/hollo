@@ -62,6 +62,21 @@ const parameterize = (url: URL) =>
     ]),
   );
 
+// RFC 8252 §7.3 allows native clients to choose a loopback IP port at
+// authorization time. Apply the same rule to the literal localhost hostname
+// for clients such as Claude Code. Compare the rest of the URI verbatim.
+const loopbackAuthority =
+  /^(http:\/\/(?:127\.0\.0\.1|\[::1\]|localhost))(?::[0-9]+)?(?=[/?]|$)/;
+
+function matchesRegisteredRedirect(requested: string, registered: string) {
+  return (
+    requested === registered ||
+    (loopbackAuthority.test(requested) &&
+      requested.replace(loopbackAuthority, "$1") ===
+        registered.replace(loopbackAuthority, "$1"))
+  );
+}
+
 export function createMcpOAuth(
   webOrigin?: string,
   loadMetadata = loadMcpClientMetadata,
@@ -88,7 +103,9 @@ export function createMcpOAuth(
     const client = await loadClient(result.data.client_id, signal);
     if (
       client == null ||
-      !client.redirectUris.includes(result.data.redirect_uri)
+      !client.redirectUris.some((registered) =>
+        matchesRegisteredRedirect(result.data.redirect_uri, registered),
+      )
     ) {
       return null;
     }

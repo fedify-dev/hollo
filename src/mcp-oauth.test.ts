@@ -34,69 +34,96 @@ mountMcp(app, { webOrigin: origin, authenticate: authenticateMcpOAuthToken });
 describe("MCP OAuth issuer", () => {
   beforeEach(cleanDatabase);
 
-  it("uses an exact published callback for a URL client without preregistration", async () => {
-    const clientId = "https://client.test/metadata.json";
-    const account = await createAccount();
-    const issuerApp = createMcpOAuth(origin, async (id) =>
-      id === clientId
-        ? { name: "Published client", redirectUris: [callback] }
-        : null,
-    );
-    const meta = await issuerApp.request(
-      "/.well-known/oauth-authorization-server/oauth/mcp",
-    );
-    expect(await meta.json()).toMatchObject({
-      client_id_metadata_document_supported: true,
-    });
-    const cookie = await getLoginCookie();
-    const params = new URLSearchParams({
-      response_type: "code",
-      client_id: clientId,
-      redirect_uri: callback,
-      resource,
-      scope: "mcp:read",
-      code_challenge: challenge,
-      code_challenge_method: "S256",
-    });
-    const headers = { Cookie: cookie, "Sec-Fetch-Site": "same-origin" };
-    const consent = await issuerApp.request(`/oauth/mcp/authorize?${params}`, {
-      headers,
-    });
-    expect(consent.status).toBe(200);
-    expectNoFraming(consent);
-    const markup = await consent.text();
-    expect(markup).toContain("Published client");
-    expect(markup).toContain(`<code>${clientId}</code>`);
-    const decision = await issuerApp.request(`/oauth/mcp/authorize?${params}`, {
-      method: "POST",
-      headers,
-      body: new URLSearchParams({ decision: "allow", account: account.id }),
-    });
-    expect(decision.status).toBe(303);
-    expectNoFraming(decision);
-    const redirect = new URL(decision.headers.get("Location")!);
-    params.set("redirect_uri", `${callback}/unregistered`);
-    const rejected = await issuerApp.request(`/oauth/mcp/authorize?${params}`, {
-      headers,
-    });
-    expect(rejected.status).toBe(400);
-    expectNoFraming(rejected);
-    expect(rejected.headers.get("Location")).toBeNull();
-
-    const token = await issuerApp.request("/oauth/mcp/token", {
-      method: "POST",
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
+  it.each(["127.0.0.1", "[::1]", "localhost"])(
+    "accepts a published loopback callback on an ephemeral port (%s)",
+    async (host) => {
+      const clientId = "https://client.test/metadata.json";
+      const publishedCallback = `http://${host}/callback`;
+      const callback = `http://${host}:53268/callback`;
+      const account = await createAccount();
+      const issuerApp = createMcpOAuth(origin, async (id) =>
+        id === clientId
+          ? { name: "Published client", redirectUris: [publishedCallback] }
+          : null,
+      );
+      const meta = await issuerApp.request(
+        "/.well-known/oauth-authorization-server/oauth/mcp",
+      );
+      expect(await meta.json()).toMatchObject({
+        client_id_metadata_document_supported: true,
+      });
+      const cookie = await getLoginCookie();
+      const params = new URLSearchParams({
+        response_type: "code",
         client_id: clientId,
-        code: redirect.searchParams.get("code")!,
         redirect_uri: callback,
         resource,
-        code_verifier: verifier,
-      }),
-    });
-    expect(token.status).toBe(200);
-    expect(await token.json()).toMatchObject({ scope: "mcp:read" });
-  });
+        scope: "mcp:read",
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+      });
+      const headers = { Cookie: cookie, "Sec-Fetch-Site": "same-origin" };
+      const consent = await issuerApp.request(
+        `/oauth/mcp/authorize?${params}`,
+        {
+          headers,
+        },
+      );
+      expect(consent.status).toBe(200);
+      expectNoFraming(consent);
+      const markup = await consent.text();
+      expect(markup).toContain("Published client");
+      expect(markup).toContain(`<code>${clientId}</code>`);
+      const decision = await issuerApp.request(
+        `/oauth/mcp/authorize?${params}`,
+        {
+          method: "POST",
+          headers,
+          body: new URLSearchParams({ decision: "allow", account: account.id }),
+        },
+      );
+      expect(decision.status).toBe(303);
+      expectNoFraming(decision);
+      const redirect = new URL(decision.headers.get("Location")!);
+      expect(`${redirect.origin}${redirect.pathname}`).toBe(callback);
+      for (const unregistered of [
+        `${callback}/unregistered`,
+        `${callback}?unregistered=true`,
+        `http://${host === "localhost" ? "127.0.0.1" : "localhost"}:53268/callback`,
+        `https://${host}:53268/callback`,
+      ]) {
+        params.set("redirect_uri", unregistered);
+        const rejected = await issuerApp.request(
+          `/oauth/mcp/authorize?${params}`,
+          {
+            headers,
+          },
+        );
+        expect(rejected.status).toBe(400);
+        expectNoFraming(rejected);
+        expect(rejected.headers.get("Location")).toBeNull();
+      }
+
+      const requestToken = (redirectUri: string) =>
+        issuerApp.request("/oauth/mcp/token", {
+          method: "POST",
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            client_id: clientId,
+            code: redirect.searchParams.get("code")!,
+            redirect_uri: redirectUri,
+            resource,
+            code_verifier: verifier,
+          }),
+        });
+      const wrongPort = await requestToken(publishedCallback);
+      expect(wrongPort.status).toBe(400);
+      expect(await wrongPort.json()).toEqual({ error: "invalid_grant" });
+      const token = await requestToken(callback);
+      expect(token.status).toBe(200);
+      expect(await token.json()).toMatchObject({ scope: "mcp:read" });
+    },
+  );
 
   it("publishes a dedicated issuer and authorizes a preregistered client", async () => {
     const account = await createAccount();
