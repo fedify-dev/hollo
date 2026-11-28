@@ -3,8 +3,8 @@ title: Connect an MCP client
 description: Enable Hollo's read-only MCP endpoint and connect with OAuth or a manual token.
 ---
 
-The [Model Context Protocol (MCP)] lets a client search public posts, look up
-accounts and threads, and read public posts from your bookmarks and timelines.
+The [Model Context Protocol (MCP)] lets a client search public and unlisted
+posts, look up accounts and threads, and read bookmarks and timelines.
 An MCP client cannot publish, follow, like, or change your bookmarks.
 
 Set `MCP=true` in your [environment] and restart Hollo. In your client, use
@@ -88,21 +88,29 @@ Disabling MCP does not remove accounts or posts already saved by the tools.
 Choose permissions
 ------------------
 
-| Dashboard permission                                 | OAuth scope     | Tools                                                                       |
-| ---------------------------------------------------- | --------------- | --------------------------------------------------------------------------- |
-| Search and look up public posts and accounts         | `mcp:read`      | `search`, `get_account`, `get_post`, `get_thread`, `list_account_posts`     |
-| Read bookmarks containing public posts               | `mcp:bookmarks` | `list_bookmarks` for the approved account                                   |
-| Read home and list timelines containing public posts | `mcp:timelines` | `get_timeline` for the approved account's home timeline or one of its lists |
+| Dashboard permission                                        | OAuth scope     | Tools                                                                       |
+| ----------------------------------------------------------- | --------------- | --------------------------------------------------------------------------- |
+| Search and look up public and unlisted posts and accounts   | `mcp:read`      | `search`, `get_account`, `get_post`, `get_thread`, `list_account_posts`     |
+| Read bookmarks                                              | `mcp:bookmarks` | `list_bookmarks` for the approved account                                   |
+| Read home and list timelines                                | `mcp:timelines` | `get_timeline` for the approved account's home timeline or one of its lists |
+| Also read followers-only posts you can see                  | `mcp:followers` | Extends the post visibility of tools the account already granted            |
+| Also read direct messages in posts or threads opened by URL | `mcp:direct`    | Extends only `get_post` and `get_thread`                                    |
 
 Each dashboard permission corresponds to the OAuth scope in the same row.
 The permissions do not
 imply one another. If a client receives `403 Forbidden` with
 `insufficient_scope`, grant the missing permission through OAuth or issue a
 replacement manual token. The challenge names only the scope needed by that
-tool. An OAuth token carries only the scopes requested in its authorization,
-so request any other scopes the client still needs. `list_bookmarks` and
-`get_timeline` return only
-public posts, even when the underlying collection contains non-public posts.
+tool. An OAuth token carries only requested and approved scopes, so request
+any other scopes the client still needs.
+
+By default every post tool returns public and unlisted posts only. The
+followers-only and direct-message permissions are unchecked in both the OAuth
+consent form and the manual token form. Neither grants access to a tool on its
+own. A client receives non-public posts only if the approved account can see
+them, and only from Hollo's stored data. Direct messages are not included in
+searches, account post lists, bookmarks, or timelines. Granting either extra
+permission can expose other people's messages to the client.
 
 `search` and `list_account_posts` read stored data. Set `include_pinned` on a
 call to `list_account_posts` to include pins separately from the recent posts.
@@ -116,13 +124,16 @@ Remote reads and privacy
 
 `get_account` and `get_post` may contact the remote server for a missing item
 or when `refresh` is requested. These lookups can save public accounts and
-posts to Hollo. If a post refresh confirms a temporary failure, Hollo can
-return the stored copy with `stale: true`. It does not return the stored copy
-when the remote server confirms the post is no longer public or when its
-response is inconclusive.
+public or unlisted posts to Hollo. Protected posts are read locally even
+when `refresh` is requested. If a post refresh confirms a temporary failure,
+Hollo can return the stored copy with `stale: true`. It does not return the
+stored copy when the remote server confirms the post is no longer public or
+when its response is inconclusive.
 
 `get_thread` reads only stored posts unless `backfill: true` is requested.
-Backfill can fetch and store a bounded set of public replies and ancestors.
+Backfill can fetch and store a bounded set of public and unlisted replies
+and ancestors. An explicitly opened non-public thread stays local and reports
+`local_only` if backfill was requested.
 `finished` means the bounded traversal completed, not that Hollo found every
 reply. A `partial` result lists reasons such as `limit` or `storage_failed`.
 An item with `stored: false` was collected but was not confirmed saved.

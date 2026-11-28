@@ -1,10 +1,11 @@
 import * as vocab from "@fedify/vocab";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 
 import type { Transaction } from "./db";
 import { FEDIFY_ORIGIN } from "./env";
 import { toDate } from "./federation/date";
 import { isMcpPostVisible } from "./mcp-post-observations";
+import { getMcpOpenVisibility } from "./mcp-remote-post";
 import {
   accounts,
   instances,
@@ -18,8 +19,12 @@ import { sanitizeHtml } from "./xss";
 type PreparedAccount = Omit<NewAccount, "id">;
 type PreparedPost = {
   account: PreparedAccount;
-  post: Omit<NewPost, "id" | "accountId" | "replyTargetId" | "type"> & {
+  post: Omit<
+    NewPost,
+    "id" | "accountId" | "replyTargetId" | "type" | "visibility"
+  > & {
     type: "Note" | "Article";
+    visibility: "public" | "unlisted";
   };
   parentIri: string | null;
 };
@@ -105,14 +110,13 @@ export function prepareMcpRemotePost(
 ): PreparedPost | null {
   const account = prepareMcpRemoteAccount(local, actor, handle);
   const id = object.id;
+  const visibility = getMcpOpenVisibility(object);
   if (
     account == null ||
     !remoteId(id, local) ||
     object.attributionId?.href !== account.iri ||
     object.attributionId.origin !== id.origin ||
-    !object.toIds.some(
-      (recipient) => recipient.href === vocab.PUBLIC_COLLECTION.href,
-    )
+    visibility == null
   )
     return null;
   const type =
@@ -146,7 +150,7 @@ export function prepareMcpRemotePost(
     post: {
       iri: id.href,
       type,
-      visibility: "public",
+      visibility,
       quoteApprovalPolicy,
       name: type === "Article" ? object.name?.toString().trim() || null : null,
       summary: object.summary?.toString(),
@@ -196,7 +200,7 @@ export async function saveMcpRemotePost(
           .where(
             and(
               eq(posts.iri, prepared.parentIri),
-              eq(posts.visibility, "public"),
+              inArray(posts.visibility, ["public", "unlisted"]),
               isMcpPostVisible(posts.iri),
             ),
           )
@@ -225,7 +229,7 @@ export async function saveMcpRemotePost(
       and(
         eq(posts.iri, prepared.post.iri),
         eq(posts.accountId, account.id),
-        eq(posts.visibility, "public"),
+        eq(posts.visibility, prepared.post.visibility),
         eq(posts.type, prepared.post.type),
         isNull(posts.sharingId),
       ),

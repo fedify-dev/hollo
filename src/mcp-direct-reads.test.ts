@@ -4,10 +4,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanDatabase } from "../tests/helpers";
 import { createAccount } from "../tests/helpers/oauth";
 import { db } from "./db";
-import { createMcpDirectReads } from "./mcp-direct-reads";
+import {
+  createMcpDirectReads,
+  suppressStoredMcpPost,
+} from "./mcp-direct-reads";
 import { createMcpRemoteLoader, McpRemoteLoadError } from "./mcp-remote-loader";
 import { McpRemoteWriteUnauthorized } from "./mcp-remote-write";
 import { accounts, blocks, mcpPostObservations, posts } from "./schema";
+import { uuidv7 } from "./uuid";
 
 const local = new URL("https://hollo.test");
 const origin = "https://origin.example";
@@ -96,6 +100,37 @@ async function context() {
 
 describe("MCP direct reads", () => {
   beforeEach(cleanDatabase);
+
+  it("does not remotely refresh or suppress inaccessible stored protected posts", async () => {
+    const viewer = await context();
+    const f = fixture();
+    expect(await f.reads.getPost(viewer, post)).not.toBeNull();
+    await db
+      .update(posts)
+      .set({ visibility: "private" })
+      .where(eq(posts.iri, post));
+    const localPost = new URL("/posts/local", local).href;
+    await db.insert(posts).values({
+      id: uuidv7(),
+      iri: localPost,
+      accountId: viewer.owner,
+      type: "Note",
+      visibility: "public",
+      published: new Date(),
+    });
+    f.documentLoader.mockClear();
+    f.makeLoader.mockClear();
+    const scoped = { ...viewer, postPermissions: { followers: true } };
+    expect(await f.reads.getPost(scoped, display, true)).toBeNull();
+    expect(f.makeLoader).not.toHaveBeenCalled();
+    const unknown = `${origin}/entry/alternate`;
+    expect(await f.reads.getPost(scoped, unknown)).toBeNull();
+    expect(f.documentLoader.mock.calls.map(([url]) => url)).toEqual([unknown]);
+    const observedAt = "2025-01-01T00:00:00Z";
+    await suppressStoredMcpPost(scoped, post, observedAt);
+    await suppressStoredMcpPost(scoped, localPost, observedAt);
+    expect(await db.select().from(mcpPostObservations)).toEqual([]);
+  });
 
   it("keeps local hits local and confirms a remote display URL with its canonical IRI", async () => {
     const context1 = await context();

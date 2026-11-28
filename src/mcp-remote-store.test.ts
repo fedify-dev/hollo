@@ -84,25 +84,28 @@ describe("MCP remote persistence", () => {
     expect(detached.replyTargetId).toBeNull();
   });
 
-  it("does not link self replies or replies to an unlisted parent", async () => {
-    const parent = await save(prepare("root", root));
-    await db
-      .update(posts)
-      .set({ visibility: "unlisted" })
-      .where(eq(posts.id, parent.id));
+  it("stores an unlisted parent without promoting its visibility", async () => {
+    const unlisted = new vocab.Note({
+      id: root,
+      attribution: actor.id,
+      cc: vocab.PUBLIC_COLLECTION,
+    });
+    const parent = await save(
+      prepareMcpRemotePost(local, unlisted, actor, handle)!,
+    );
     const child = await save(prepare("child", root));
     expect(
       await db
-        .select({ reply: posts.replyTargetId })
+        .select({ reply: posts.replyTargetId, visibility: posts.visibility })
         .from(posts)
         .where(eq(posts.id, parent.id)),
-    ).toEqual([{ reply: null }]);
+    ).toEqual([{ reply: null, visibility: "unlisted" }]);
     expect(
       await db
         .select({ reply: posts.replyTargetId })
         .from(posts)
         .where(eq(posts.id, child.id)),
-    ).toEqual([{ reply: null }]);
+    ).toEqual([{ reply: parent.id }]);
   });
 
   it("keeps a stored handle bound to its original actor", async () => {
@@ -272,7 +275,7 @@ describe("MCP remote persistence", () => {
     const nonPublic = new vocab.Note({
       id: root,
       attribution: actor.id,
-      cc: vocab.PUBLIC_COLLECTION,
+      to: followers,
     });
     const other = new vocab.Note({
       id: root,
@@ -286,7 +289,7 @@ describe("MCP remote persistence", () => {
     ).toBeNull();
   });
 
-  it("does not re-expose a stored unlisted row", async () => {
+  it("does not replace an existing row's visibility with fetched visibility", async () => {
     const prepared = prepare("root");
     const row = await save(prepared);
     await db

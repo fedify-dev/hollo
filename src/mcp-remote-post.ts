@@ -17,6 +17,16 @@ export type McpRemotePost =
   | { kind: "temporary" }
   | { kind: "unverified" };
 
+export function getMcpOpenVisibility(
+  post: Pick<vocab.Object, "toIds" | "ccIds">,
+) {
+  const isPublic = (recipient: URL) =>
+    recipient.href === vocab.PUBLIC_COLLECTION.href;
+  if (post.toIds.some(isPublic)) return "public";
+  if (post.ccIds.some(isPublic)) return "unlisted";
+  return null;
+}
+
 // A display URL may discover a public post, but only the known canonical
 // URL may supply negative or temporary evidence about a stored copy.
 export async function observeMcpRemotePost(
@@ -78,11 +88,7 @@ export async function observeMcpRemotePost(
     if (!isPost(object) || object.attributionId == null) {
       return { kind: "unverified" };
     }
-    if (
-      object.toIds.some(
-        (recipient) => recipient.href === vocab.PUBLIC_COLLECTION.href,
-      )
-    ) {
+    if (getMcpOpenVisibility(object) != null) {
       return { kind: "public", object };
     }
     return {

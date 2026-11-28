@@ -4,7 +4,7 @@ import { csrf } from "hono/csrf";
 import { z } from "zod";
 
 import { DashboardLayout } from "./components/DashboardLayout";
-import { SelectField, SubmitButton } from "./components/forms";
+import { CheckboxField, SelectField, SubmitButton } from "./components/forms";
 import { db } from "./db";
 import { loginRequired } from "./login";
 import { loadMcpClientMetadata, mcpRedirectUri } from "./mcp-client-metadata";
@@ -18,6 +18,11 @@ import {
   mcpIssuerPath,
   mcpResourcePath,
 } from "./mcp-paths";
+import {
+  isMcpProtectedScope,
+  mcpProtectedScopeWarning,
+  mcpScopeLabels,
+} from "./mcp-permissions";
 import { mcpOAuthClients, mcpScopeEnum } from "./schema";
 import { isUuid, uuid } from "./uuid";
 
@@ -143,6 +148,7 @@ export function createMcpOAuth(
     const authorization = await checkAuthorization(request, c.req.raw.signal);
     if (authorization == null) return c.json({ error: "invalid_request" }, 400);
     const { data, client } = authorization;
+    const protectedScopes = data.scope.filter(isMcpProtectedScope);
     const owners = await db.query.accountOwners.findMany({
       orderBy: { handle: "asc" },
     });
@@ -161,15 +167,11 @@ export function createMcpOAuth(
           </p>
           <p>The client requests these permissions:</p>
           <ul class="list-disc ps-6">
-            {data.scope.map((scope) => (
-              <li>
-                {scope === "mcp:read"
-                  ? "Search and look up public posts and accounts"
-                  : scope === "mcp:bookmarks"
-                    ? "Read your bookmarks containing public posts"
-                    : "Read your home and list timelines containing public posts"}
-              </li>
-            ))}
+            {data.scope
+              .filter((scope) => !isMcpProtectedScope(scope))
+              .map((scope) => (
+                <li>{mcpScopeLabels[scope]}</li>
+              ))}
           </ul>
           <form
             method="post"
@@ -181,6 +183,20 @@ export function createMcpOAuth(
                 <option value={owner.id}>{owner.handle}</option>
               ))}
             </SelectField>
+            {protectedScopes.length > 0 && (
+              <fieldset class="space-y-2">
+                <legend class="font-medium">Optional non-public access</legend>
+                <p>{mcpProtectedScopeWarning}</p>
+                {protectedScopes.map((scope) => (
+                  <CheckboxField
+                    id={`consent-${scope}`}
+                    name="protected_scopes"
+                    value={scope}
+                    label={mcpScopeLabels[scope]}
+                  />
+                ))}
+              </fieldset>
+            )}
             <div class="flex flex-wrap gap-3">
               <SubmitButton
                 name="decision"
@@ -225,13 +241,21 @@ export function createMcpOAuth(
         where: { id: { eq: ownerId.data } },
       });
       if (owner == null) return c.json({ error: "invalid_request" }, 400);
+      const selected = [form.protected_scopes].flat();
+      const scopes = data.scope.filter(
+        (scope) => !isMcpProtectedScope(scope) || selected.includes(scope),
+      );
+      if (scopes.length === 0) {
+        redirect.searchParams.set("error", "access_denied");
+        return c.redirect(redirect.href, 303);
+      }
       const code = await issueMcpOAuthGrant({
         accountOwnerId: owner.id,
         clientId: data.client_id,
         redirectUri: data.redirect_uri,
         resource: data.resource,
         challenge: data.code_challenge,
-        scopes: data.scope,
+        scopes,
       });
       redirect.searchParams.set("code", code);
     } else {

@@ -1,6 +1,9 @@
+import { and, eq, inArray, notExists, or } from "drizzle-orm";
+
 import { db, type DatabaseLike } from "./db";
 import { FEDIFY_ORIGIN } from "./env";
 import { extractText } from "./html";
+import type { McpPostPermissions } from "./mcp-permissions";
 import {
   beginMcpPostObservation,
   isMcpPostVisible,
@@ -21,10 +24,12 @@ import {
   McpRemoteWriteUnauthorized,
   writePreparedMcpRemote,
 } from "./mcp-remote-write";
+import { accountOwners, posts } from "./schema";
 import type { Uuid } from "./uuid";
 
 export type McpReadContext = {
   owner: Uuid;
+  postPermissions?: McpPostPermissions;
   local: URL;
   signal: AbortSignal;
   authorize: (database: DatabaseLike) => Promise<boolean>;
@@ -66,6 +71,20 @@ export async function checkMcpReadAccess(context: McpReadContext) {
   context.signal.throwIfAborted();
 }
 
+export async function hasStoredMcpProtectedPost(url: string) {
+  const [match] = await db
+    .select({ id: posts.id })
+    .from(posts)
+    .where(
+      and(
+        inArray(posts.visibility, ["private", "direct"]),
+        or(eq(posts.iri, url), eq(posts.url, url)),
+      ),
+    )
+    .limit(1);
+  return match != null;
+}
+
 export async function suppressStoredMcpPost(
   context: McpReadContext,
   iri: string,
@@ -77,17 +96,24 @@ export async function suppressStoredMcpPost(
     context.signal,
     context.authorize,
     async (tx) => {
-      const stored = await tx.query.posts.findFirst({
-        columns: { id: true },
-        where: { iri: { eq: iri } },
-        with: {
-          account: {
-            columns: { id: true },
-            with: { owner: { columns: { id: true } } },
-          },
-        },
-      });
-      if (stored != null && stored.account.owner == null) {
+      const [stored] = await tx
+        .select({ id: posts.id })
+        .from(posts)
+        .where(
+          and(
+            eq(posts.iri, iri),
+            inArray(posts.visibility, ["public", "unlisted"]),
+            notExists(
+              tx
+                .select({ id: accountOwners.id })
+                .from(accountOwners)
+                .where(eq(accountOwners.id, posts.accountId)),
+            ),
+          ),
+        )
+        .limit(1)
+        .for("share");
+      if (stored != null) {
         await recordMcpPostObservation(iri, startedAt, true, tx);
       }
     },
@@ -165,6 +191,25 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
       refresh = false,
     ) {
       await checkMcpReadAccess(context);
+      if (
+        context.postPermissions?.followers ||
+        context.postPermissions?.direct
+      ) {
+        const protectedPost = await createMcpLocalReads(
+          isMcpPostVisible,
+          undefined,
+          context.postPermissions,
+        ).getPost(context.owner, identifier);
+        if (
+          protectedPost != null &&
+          (protectedPost.visibility === "private" ||
+            protectedPost.visibility === "direct") &&
+          matchesLookupOrigin(identifier, protectedPost.iri)
+        ) {
+          await checkMcpReadAccess(context);
+          return { post: protectedPost, stale: false };
+        }
+      }
       const match = await localReads.getPost(context.owner, identifier);
       const cached =
         match != null && matchesLookupOrigin(identifier, match.iri)
@@ -179,6 +224,7 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
       // Resolve the exact stored IRI independently of read visibility. This
       // lets canonical loss be recorded without returning a hidden row, and
       // neither a hidden match nor a miss changes the remote request URL.
+      if (await hasStoredMcpProtectedPost(target.href)) return null;
       const canonicalIri =
         cached?.iri ??
         (
@@ -211,6 +257,7 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
       // A display URL can discover an IRI, but cannot restore exposure.
       if (iri !== target.href) {
         if (mcpRemoteUrl(iri, context.local) == null) return null;
+        if (await hasStoredMcpProtectedPost(iri)) return null;
         observed = await observeMcpRemotePost(loader, iri, iri);
         await checkMcpReadAccess(context);
         if (observed.kind === "non_public") {

@@ -4,6 +4,7 @@ import { db } from "./db";
 import { extractText } from "./html";
 import {
   checkMcpReadAccess,
+  hasStoredMcpProtectedPost,
   type McpReadContext,
   mcpRemoteUrl,
   suppressStoredMcpPost,
@@ -72,7 +73,22 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
     backfill = false,
   ) {
     await checkMcpReadAccess(context);
-    let baseline = await reads.getThread(context.owner, identifier);
+    const mayReadProtected =
+      context.postPermissions?.followers || context.postPermissions?.direct;
+    const scoped = mayReadProtected
+      ? await createMcpLocalReads(
+          isMcpPostVisible,
+          undefined,
+          context.postPermissions,
+        ).getThread(context.owner, identifier)
+      : null;
+    const protectedRoot =
+      scoped?.post.visibility === "private" ||
+      scoped?.post.visibility === "direct";
+    let baseline =
+      (!backfill || protectedRoot) && scoped != null
+        ? scoped
+        : await reads.getThread(context.owner, identifier);
     if (
       baseline != null &&
       URL.canParse(identifier) &&
@@ -80,13 +96,15 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
     ) {
       baseline = null;
     }
-    if (!backfill) {
+    if (!backfill || protectedRoot) {
       await checkMcpReadAccess(context);
       return baseline == null
         ? null
         : {
             ...baseline,
-            backfill: { status: "not_requested" as const, reasons: [] },
+            backfill: backfill
+              ? { status: "partial" as const, reasons: ["local_only" as const] }
+              : { status: "not_requested" as const, reasons: [] },
           };
     }
 
@@ -98,6 +116,7 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
       await checkMcpReadAccess(context);
       return baseline == null ? null : storedThread(baseline, "finished", []);
     }
+    if (await hasStoredMcpProtectedPost(target.href)) return null;
 
     const reasons = new Set<Reason>();
     const loader = makeLoader(context.signal);
@@ -148,6 +167,7 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
         return null;
       }
       if (mcpRemoteUrl(iri, context.local) == null) return null;
+      if (await hasStoredMcpProtectedPost(iri)) return null;
       const previousFailures = budgetFailures;
       const observation = await observeMcpRemotePost(
         bounded,
@@ -536,6 +556,7 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
         title: post.name ?? null,
         summary: post.summary ?? null,
         published: post.published ?? null,
+        visibility: post.visibility,
         text: await extractText(post.contentHtml ?? null),
         stored: false,
         reply_to: null,

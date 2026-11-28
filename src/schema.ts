@@ -478,6 +478,8 @@ export const mcpScopeEnum = pgEnum("mcp_scope", [
   "mcp:read",
   "mcp:bookmarks",
   "mcp:timelines",
+  "mcp:followers",
+  "mcp:direct",
 ]);
 
 export type McpScope = (typeof mcpScopeEnum.enumValues)[number];

@@ -56,9 +56,26 @@ describe("MCP remote post evidence", () => {
     ).toEqual({ kind: "unverified" });
   });
 
-  it("requires matching canonical evidence for non-public addressing or tombstones", async () => {
+  it("does not suppress unlisted posts but requires canonical evidence for protected posts", async () => {
+    expect(
+      await observeMcpRemotePost(
+        loaderFor({
+          type: "Note",
+          id: canonical,
+          attributedTo: actor,
+          cc: publicAudience,
+        }),
+        canonical,
+        canonical,
+      ),
+    ).toMatchObject({ kind: "public", object: { id: new URL(canonical) } });
     for (const object of [
-      { type: "Note", id: canonical, attributedTo: actor, cc: publicAudience },
+      {
+        type: "Note",
+        id: canonical,
+        attributedTo: actor,
+        to: `${actor}/followers`,
+      },
       { type: "Tombstone", id: canonical },
     ]) {
       expect(

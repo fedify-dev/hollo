@@ -20,15 +20,16 @@ import {
   revokeManualMcpToken,
 } from "../mcp-credentials";
 import { mcpResourcePath } from "../mcp-paths";
-import { mcpOAuthClients, type McpScope } from "../schema";
+import {
+  isMcpProtectedScope,
+  mcpProtectedScopes,
+  mcpProtectedScopeWarning,
+  mcpScopeLabels,
+} from "../mcp-permissions";
+import { mcpOAuthClients, mcpScopeEnum } from "../schema";
 import { isUuid, uuid, uuidv7 } from "../uuid";
 
 const path = "/settings/mcp";
-const labels: Record<McpScope, string> = {
-  "mcp:read": "Search and look up public posts and accounts",
-  "mcp:bookmarks": "Read bookmarks containing public posts",
-  "mcp:timelines": "Read home and list timelines containing public posts",
-};
 const formClass =
   "rounded-md border border-neutral-300 p-4 dark:border-neutral-700 space-y-3";
 
@@ -125,12 +126,26 @@ settings.get("/", async (c) => {
             />
             <fieldset class="space-y-2">
               <legend>Permissions (select at least one)</legend>
-              {Object.entries(labels).map(([scope, label]) => (
+              {mcpScopeEnum.enumValues
+                .filter((scope) => !isMcpProtectedScope(scope))
+                .map((scope) => (
+                  <CheckboxField
+                    id={`scope-${scope}`}
+                    name="scopes"
+                    value={scope}
+                    label={mcpScopeLabels[scope]}
+                  />
+                ))}
+            </fieldset>
+            <fieldset class="space-y-2">
+              <legend>Optional non-public access</legend>
+              <p>{mcpProtectedScopeWarning}</p>
+              {mcpProtectedScopes.map((scope) => (
                 <CheckboxField
                   id={`scope-${scope}`}
                   name="scopes"
                   value={scope}
-                  label={label}
+                  label={mcpScopeLabels[scope]}
                 />
               ))}
             </fieldset>
@@ -188,7 +203,11 @@ settings.get("/", async (c) => {
               <article class={formClass}>
                 <h3 class="font-semibold">{token.name}</h3>
                 <p>{owner.handle}</p>
-                <p>{token.scopes.map((scope) => labels[scope]).join("; ")}</p>
+                <p>
+                  {token.scopes
+                    .map((scope) => mcpScopeLabels[scope])
+                    .join("; ")}
+                </p>
                 <p>
                   {token.revoked != null
                     ? "Revoked"

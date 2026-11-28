@@ -27,6 +27,7 @@ import { db } from "./db";
 import { SECRET_KEY } from "./env";
 import { TIMELINE_INBOXES } from "./federation/timeline";
 import { extractText } from "./html";
+import type { McpPostPermissions } from "./mcp-permissions";
 import {
   accountOwners,
   accounts,
@@ -51,6 +52,7 @@ const postColumns = {
   summary: posts.summary,
   html: posts.contentHtml,
   published: posts.published,
+  visibility: posts.visibility,
   replyTargetId: posts.replyTargetId,
   author: { id: accounts.id, handle: accounts.handle },
 };
@@ -157,15 +159,53 @@ function page<T extends { id: Uuid }>(
 export function createMcpLocalReads(
   isNotSuppressed: SuppressionFilter,
   useTimelineInboxes = TIMELINE_INBOXES,
+  permissions: McpPostPermissions = {},
 ) {
-  const visiblePost = (owner: Uuid) =>
-    and(
-      eq(posts.visibility, "public"),
+  const visiblePost = (owner: Uuid, explicitLookup = false) => {
+    const recipient = or(
+      eq(posts.accountId, owner),
+      exists(
+        db
+          .select({ id: mentions.postId })
+          .from(mentions)
+          .where(
+            and(eq(mentions.postId, posts.id), eq(mentions.accountId, owner)),
+          ),
+      ),
+    );
+    return and(
+      or(
+        inArray(posts.visibility, ["public", "unlisted"]),
+        permissions.followers
+          ? and(
+              eq(posts.visibility, "private"),
+              or(
+                recipient,
+                exists(
+                  db
+                    .select({ id: follows.followingId })
+                    .from(follows)
+                    .where(
+                      and(
+                        eq(follows.followerId, owner),
+                        eq(follows.followingId, posts.accountId),
+                        isNotNull(follows.approved),
+                      ),
+                    ),
+                ),
+              ),
+            )
+          : undefined,
+        explicitLookup && permissions.direct
+          ? and(eq(posts.visibility, "direct"), recipient)
+          : undefined,
+      ),
       isNull(posts.sharingId),
       lte(posts.published, sql`CURRENT_TIMESTAMP + INTERVAL '5 minutes'`),
       visibleAccount(owner, posts.accountId),
       isNotSuppressed(posts.iri),
     );
+  };
 
   async function postPage(
     owner: Uuid,
@@ -235,7 +275,7 @@ export function createMcpLocalReads(
     const [post, other] = await postQuery()
       .where(
         and(
-          visiblePost(owner),
+          visiblePost(owner, true),
           or(
             eq(posts.iri, url),
             and(
@@ -349,7 +389,7 @@ export function createMcpLocalReads(
       let ancestor = root.replyTargetId;
       while (ancestor != null && ancestors.length < 32 && !seen.has(ancestor)) {
         const [parent] = await postQuery()
-          .where(and(visiblePost(owner), eq(posts.id, ancestor)))
+          .where(and(visiblePost(owner, true), eq(posts.id, ancestor)))
           .limit(1);
         if (parent == null) break;
         ancestors.unshift(parent);
@@ -363,7 +403,7 @@ export function createMcpLocalReads(
         const children = await postQuery()
           .where(
             and(
-              visiblePost(owner),
+              visiblePost(owner, true),
               inArray(posts.replyTargetId, frontier),
               notInArray(posts.id, [...seen]),
             ),
@@ -387,7 +427,7 @@ export function createMcpLocalReads(
         ancestors.length === 32 && ancestor != null && !seen.has(ancestor)
           ? (
               await postQuery()
-                .where(and(visiblePost(owner), eq(posts.id, ancestor)))
+                .where(and(visiblePost(owner, true), eq(posts.id, ancestor)))
                 .limit(1)
             ).length !== 0
           : false;

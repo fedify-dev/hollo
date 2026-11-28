@@ -20,7 +20,8 @@ import { createMcpThreadReads } from "./mcp-thread";
 import type { McpScope } from "./schema";
 import { isUuid } from "./uuid";
 
-const localReads = createMcpLocalReads(isMcpPostVisible);
+const localReads = (ctx: McpReadContext) =>
+  createMcpLocalReads(isMcpPostVisible, undefined, ctx.postPermissions);
 const direct = createMcpDirectReads();
 const thread = createMcpThreadReads();
 
@@ -48,6 +49,7 @@ const postOutput = z.strictObject({
   summary: z.string().nullable(),
   text: z.string().nullable(),
   published: z.iso.datetime().nullable(),
+  visibility: z.enum(["public", "unlisted", "private", "direct"]),
 });
 const accountOutput = z.strictObject({
   id: z.string(),
@@ -87,7 +89,9 @@ const threadOutput = z.strictObject({
   truncated: z.boolean(),
   backfill: z.strictObject({
     status: z.enum(["not_requested", "finished", "partial"]),
-    reasons: z.array(z.enum(["limit", "remote_unavailable", "storage_failed"])),
+    reasons: z.array(
+      z.enum(["limit", "remote_unavailable", "storage_failed", "local_only"]),
+    ),
   }),
 });
 const timelineInput = z
@@ -161,6 +165,10 @@ export function registerMcpTools(server: McpServer, access: ToolAccess) {
         ]);
         const context: McpReadContext = {
           owner,
+          postPermissions: {
+            followers: access.initialAuth.scopes.includes("mcp:followers"),
+            direct: access.initialAuth.scopes.includes("mcp:direct"),
+          },
           local: access.local,
           signal,
           async authorize(database) {
@@ -171,7 +179,11 @@ export function registerMcpTools(server: McpServer, access: ToolAccess) {
               current.clientId === access.initialAuth.clientId &&
               current.resource?.href === access.initialAuth.resource?.href &&
               current.extra?.accountOwnerId === owner &&
-              current.scopes.includes(scope)
+              current.scopes.includes(scope) &&
+              (!context.postPermissions?.followers ||
+                current.scopes.includes("mcp:followers")) &&
+              (!context.postPermissions?.direct ||
+                current.scopes.includes("mcp:direct"))
             );
           },
         };
@@ -215,7 +227,7 @@ export function registerMcpTools(server: McpServer, access: ToolAccess) {
 
   register(
     "search",
-    "Search locally stored public posts or visible accounts.",
+    "Search locally stored posts or visible accounts within the granted permissions.",
     "mcp:read",
     z.strictObject({
       ...page,
@@ -223,7 +235,7 @@ export function registerMcpTools(server: McpServer, access: ToolAccess) {
       type: z.enum(["posts", "accounts"]).optional(),
     }),
     searchOutput,
-    (ctx, input) => localReads.search(ctx.owner, input),
+    (ctx, input) => localReads(ctx).search(ctx.owner, input),
   );
   register(
     "get_account",
@@ -236,7 +248,7 @@ export function registerMcpTools(server: McpServer, access: ToolAccess) {
   );
   register(
     "get_post",
-    "Read a public post by URL. Refresh checks the origin; remote public posts may be cached.",
+    "Read a post by URL. Refresh only checks remotely readable posts; protected posts are read locally.",
     "mcp:read",
     z.strictObject({ url, refresh: z.boolean().optional() }),
     z.strictObject({ post: postOutput, stale: z.boolean() }),
@@ -245,7 +257,7 @@ export function registerMcpTools(server: McpServer, access: ToolAccess) {
   );
   register(
     "get_thread",
-    "Read a public thread. Set backfill to retrieve and cache a bounded set of remote replies and ancestors.",
+    "Read a thread within the granted permissions. Backfill only retrieves public or unlisted posts.",
     "mcp:read",
     z.strictObject({ url, backfill: z.boolean().optional() }),
     threadOutput,
@@ -254,7 +266,7 @@ export function registerMcpTools(server: McpServer, access: ToolAccess) {
   );
   register(
     "list_account_posts",
-    "List stored public posts by an account, optionally including pinned posts.",
+    "List stored posts by an account within the granted permissions, optionally including pinned posts.",
     "mcp:read",
     z.strictObject({
       ...page,
@@ -270,28 +282,28 @@ export function registerMcpTools(server: McpServer, access: ToolAccess) {
         }),
       ])
       .meta({ type: "object" }),
-    (ctx, input) => localReads.listAccountPosts(ctx.owner, input),
+    (ctx, input) => localReads(ctx).listAccountPosts(ctx.owner, input),
   );
   register(
     "list_bookmarks",
-    "List public posts bookmarked by the authorized account.",
+    "List posts bookmarked by the authorized account within the granted permissions.",
     "mcp:bookmarks",
     z.strictObject(page),
     postPage,
-    (ctx, input) => localReads.listBookmarks(ctx.owner, input),
+    (ctx, input) => localReads(ctx).listBookmarks(ctx.owner, input),
   );
   register(
     "get_timeline",
-    "List public posts from the authorized account's home timeline or one of its lists.",
+    "Read the authorized account's home or list timeline within the granted permissions.",
     "mcp:timelines",
     timelineInput,
     timelineOutput,
     (ctx, input) => {
       if (!("list_id" in input))
-        return localReads.getTimeline(ctx.owner, input);
+        return localReads(ctx).getTimeline(ctx.owner, input);
       const { list_id, ...rest } = input;
       if (!isUuid(list_id)) throw new McpReadError("Choose a valid list ID.");
-      return localReads.getTimeline(ctx.owner, { ...rest, list_id });
+      return localReads(ctx).getTimeline(ctx.owner, { ...rest, list_id });
     },
   );
 }

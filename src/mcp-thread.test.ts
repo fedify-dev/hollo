@@ -10,6 +10,7 @@ import { recordMcpPostObservation } from "./mcp-post-observations";
 import { createMcpRemoteLoader, McpRemoteLoadError } from "./mcp-remote-loader";
 import { createMcpThreadReads } from "./mcp-thread";
 import { blocks, mcpPostObservations, mutes, posts } from "./schema";
+import { uuidv7 } from "./uuid";
 
 const origin = "https://origin.example";
 const uri = (name: string) => `${origin}/${name}`;
@@ -116,15 +117,16 @@ describe("MCP thread backfill", () => {
     expect(f.makeLoader).not.toHaveBeenCalled();
   });
 
-  it("persists public ancestors and verified replies without following hidden or unrelated edges", async () => {
+  it("persists open ancestors and replies without following protected or unrelated edges", async () => {
     const f = fixture();
     const ctx = await context();
     const parent = uri("posts/parent");
     const child = uri("posts/child");
     const unrelated = uri("posts/unrelated");
     const unlisted = uri("posts/unlisted");
+    const protectedReply = uri("posts/protected");
     const list = `${root}/replies`;
-    const hiddenList = `${unlisted}/replies`;
+    const hiddenList = `${protectedReply}/replies`;
     await f.direct.getPost(ctx, root);
     f.documents.set(root, note(root, { inReplyTo: parent, replies: list }));
     f.documents.set(parent, note(parent));
@@ -136,19 +138,35 @@ describe("MCP thread backfill", () => {
         to: [],
         cc: audience,
         inReplyTo: root,
+      }),
+    );
+    f.documents.set(
+      protectedReply,
+      note(protectedReply, {
+        to: actor,
+        cc: [],
+        inReplyTo: root,
         replies: hiddenList,
       }),
     );
     f.documents.set(list, {
       id: list,
       type: "Collection",
-      items: [child, unrelated, unlisted, child],
+      items: [child, unrelated, unlisted, child, protectedReply],
     });
     const result = await f.getThread(ctx, root, true);
     expect(result).toMatchObject({
       post: { iri: root, reply_to: result?.ancestors[0].id },
       ancestors: [{ iri: parent, stored: true }],
-      replies: [{ iri: child, reply_to: result?.post.id, stored: true }],
+      replies: [
+        { iri: child, reply_to: result?.post.id, stored: true },
+        {
+          iri: unlisted,
+          visibility: "unlisted",
+          reply_to: result?.post.id,
+          stored: true,
+        },
+      ],
       backfill: { status: "finished", reasons: [] },
     });
     expect(f.documentLoader.mock.calls.flat()).not.toContain(hiddenList);
@@ -156,7 +174,32 @@ describe("MCP thread backfill", () => {
       (await db.select({ iri: posts.iri }).from(posts))
         .map(({ iri }) => iri)
         .sort(),
-    ).toEqual([child, parent, root].sort());
+    ).toEqual([child, parent, root, unlisted].sort());
+  });
+
+  it("keeps explicitly requested protected posts and threads local", async () => {
+    const f = fixture();
+    const withoutScope = await context();
+    const ctx = { ...withoutScope, postPermissions: { direct: true } };
+    await db.insert(posts).values({
+      id: uuidv7(),
+      iri: root,
+      type: "Note",
+      accountId: ctx.owner,
+      visibility: "direct",
+      published: new Date(),
+    });
+    expect(await f.direct.getPost(withoutScope, root, true)).toBeNull();
+    expect(await f.getThread(withoutScope, root, true)).toBeNull();
+    expect(await f.direct.getPost(ctx, root, true)).toMatchObject({
+      post: { iri: root, visibility: "direct" },
+      stale: false,
+    });
+    expect(await f.getThread(ctx, root, true)).toMatchObject({
+      post: { iri: root, visibility: "direct" },
+      backfill: { status: "partial", reasons: ["local_only"] },
+    });
+    expect(f.makeLoader).not.toHaveBeenCalled();
   });
 
   it("reports a collected-only public reply on storage failure", async () => {

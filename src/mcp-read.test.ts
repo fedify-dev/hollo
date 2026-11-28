@@ -9,9 +9,11 @@ import {
   accounts,
   blocks,
   bookmarks,
+  follows,
   listMembers,
   listPosts,
   lists,
+  mentions,
   mutes,
   type NewPost,
   pinnedPosts,
@@ -48,7 +50,7 @@ async function createPost(
 describe("Local MCP read services", () => {
   beforeEach(cleanDatabase);
 
-  it("applies public, block and suppression filters before search pagination", async () => {
+  it("includes unlisted posts and applies block and suppression filters before pagination", async () => {
     const owner = await createAccount();
     const author = await createAccount({ username: "writer" });
     const blocked = await createAccount({ username: "blocked" });
@@ -57,18 +59,27 @@ describe("Local MCP read services", () => {
       .values({ accountId: blocked.id, blockedAccountId: owner.id });
     const first = await createPost(author.id, "first");
     const last = await createPost(author.id, "last");
-    await createPost(author.id, "unlisted", { visibility: "unlisted" });
+    const unlisted = await createPost(author.id, "unlisted", {
+      visibility: "unlisted",
+    });
     await createPost(author.id, "private", { visibility: "private" });
     await createPost(author.id, "suppressed");
     await createPost(blocked.id, "blocked");
     const input = { type: "posts", query: "MCP fixtures", limit: 1 } as const;
     const result = await reads.search(owner.id, input);
-    expect(result.posts?.map((post) => post.id)).toEqual([last]);
+    expect(result.posts).toMatchObject([
+      { id: unlisted, visibility: "unlisted" },
+    ]);
     expect(result.next_posts_cursor).toBeTruthy();
     const cursor = result.next_posts_cursor!;
     const second = await reads.search(owner.id, { ...input, cursor });
-    expect(second.posts?.map((post) => post.id)).toEqual([first]);
-    expect(second.next_posts_cursor).toBeNull();
+    expect(second.posts?.map((post) => post.id)).toEqual([last]);
+    const third = await reads.search(owner.id, {
+      ...input,
+      cursor: second.next_posts_cursor!,
+    });
+    expect(third.posts?.map((post) => post.id)).toEqual([first]);
+    expect(third.next_posts_cursor).toBeNull();
     await expect(
       reads.search(author.id, { ...input, cursor }),
     ).rejects.toBeInstanceOf(McpReadError);
@@ -102,8 +113,8 @@ describe("Local MCP read services", () => {
     ]);
     const thread = await reads.getThread(owner.id, postUrl("root"));
     expect(thread).toMatchObject({
-      post: { id: root, reply_to: null },
-      ancestors: [],
+      post: { id: root, reply_to: parent },
+      ancestors: [{ id: parent, visibility: "unlisted" }],
       replies: [{ id: child, reply_to: root }],
       truncated: false,
     });
@@ -114,8 +125,12 @@ describe("Local MCP read services", () => {
     });
     expect(result).toMatchObject({
       posts: [{ id: descendant }],
-      pinned: [{ id: root }],
     });
+    const pinned = result != null && "pinned" in result ? result.pinned : [];
+    expect(pinned.map(({ id }) => id)).toEqual(
+      expect.arrayContaining([root, parent]),
+    );
+    expect(pinned).toHaveLength(2);
     expect(result?.next_cursor).toBeTruthy();
   });
 
@@ -155,7 +170,7 @@ describe("Local MCP read services", () => {
     });
     await db
       .update(posts)
-      .set({ visibility: "unlisted" })
+      .set({ visibility: "private" })
       .where(eq(posts.id, direct));
     expect(await reads.getPost(owner.id, displayPost)).toBeNull();
     const firstIri = "https://hollo.test/@first";
@@ -167,6 +182,56 @@ describe("Local MCP read services", () => {
       .insert(blocks)
       .values({ accountId: owner.id, blockedAccountId: first.id });
     expect(await reads.getAccount(owner.id, firstIri)).toBeNull();
+  });
+
+  it("requires separate scopes and checks the follower or recipient for protected posts", async () => {
+    const owner = await createAccount();
+    const author = await createAccount({ username: "sender" });
+    const stranger = await createAccount({ username: "other" });
+    const followers = createMcpLocalReads(() => sql`TRUE`, false, {
+      followers: true,
+    });
+    const direct = createMcpLocalReads(() => sql`TRUE`, false, {
+      direct: true,
+    });
+    const protectedId = await createPost(author.id, "protected", {
+      visibility: "private",
+    });
+    const message = await createPost(author.id, "message", {
+      visibility: "direct",
+    });
+    await createPost(stranger.id, "hidden-reply", {
+      visibility: "direct",
+      replyTargetId: message,
+    });
+    const reply = await createPost(owner.id, "reply", {
+      visibility: "direct",
+      replyTargetId: message,
+    });
+    await db.insert(mentions).values({ accountId: owner.id, postId: message });
+    expect(await followers.getPost(owner.id, postUrl("protected"))).toBeNull();
+    await db.insert(follows).values({
+      iri: "https://hollo.test/follows/mcp-protected-test",
+      followerId: owner.id,
+      followingId: author.id,
+      approved: new Date(),
+    });
+    expect(await reads.getPost(owner.id, postUrl("protected"))).toBeNull();
+    expect(await direct.getPost(owner.id, postUrl("protected"))).toBeNull();
+    expect(
+      await followers.getTimeline(owner.id, { type: "home" }),
+    ).toMatchObject({
+      posts: [{ id: protectedId, visibility: "private" }],
+    });
+    expect(await followers.getPost(owner.id, postUrl("message"))).toBeNull();
+    expect(await direct.getPost(stranger.id, postUrl("message"))).toBeNull();
+    expect(await direct.getThread(owner.id, postUrl("message"))).toMatchObject({
+      post: { id: message, visibility: "direct" },
+      replies: [{ id: reply, visibility: "direct" }],
+    });
+    expect(
+      await direct.search(owner.id, { query: "MCP fixtures", type: "posts" }),
+    ).toMatchObject({ posts: [] });
   });
 
   it("bounds visible thread traversal and terminates when links form a cycle", async () => {
@@ -222,6 +287,7 @@ describe("Local MCP read services", () => {
     expect(await reads.getPost(owner.id, postUrl("muted"))).toEqual({
       id,
       iri: postUrl("muted"),
+      visibility: "public",
       url: postUrl("muted"),
       author: { id: muted.id, handle: "@muted@hollo.test" },
       title: null,

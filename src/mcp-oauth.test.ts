@@ -58,7 +58,7 @@ describe("MCP OAuth issuer", () => {
         client_id: clientId,
         redirect_uri: callback,
         resource,
-        scope: "mcp:read",
+        scope: "mcp:read mcp:followers mcp:direct",
         code_challenge: challenge,
         code_challenge_method: "S256",
       });
@@ -74,12 +74,23 @@ describe("MCP OAuth issuer", () => {
       const markup = await consent.text();
       expect(markup).toContain("Published client");
       expect(markup).toContain(`<code>${clientId}</code>`);
+      for (const scope of ["mcp:followers", "mcp:direct"]) {
+        const checkbox = markup
+          .match(/<input\b[^>]*>/g)
+          ?.find((item) => item.includes(`value="${scope}"`));
+        expect(checkbox).toBeDefined();
+        expect(checkbox).not.toContain("checked");
+      }
       const decision = await issuerApp.request(
         `/oauth/mcp/authorize?${params}`,
         {
           method: "POST",
           headers,
-          body: new URLSearchParams({ decision: "allow", account: account.id }),
+          body: new URLSearchParams({
+            decision: "allow",
+            account: account.id,
+            ...(host === "[::1]" ? { protected_scopes: "mcp:direct" } : {}),
+          }),
         },
       );
       expect(decision.status).toBe(303);
@@ -121,7 +132,9 @@ describe("MCP OAuth issuer", () => {
       expect(await wrongPort.json()).toEqual({ error: "invalid_grant" });
       const token = await requestToken(callback);
       expect(token.status).toBe(200);
-      expect(await token.json()).toMatchObject({ scope: "mcp:read" });
+      expect(await token.json()).toMatchObject({
+        scope: host === "[::1]" ? "mcp:read mcp:direct" : "mcp:read",
+      });
     },
   );
 
