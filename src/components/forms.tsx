@@ -40,9 +40,13 @@ export function Field({
       </label>
       <div class="mt-1">{children}</div>
       {error ? (
-        <p class={errorClass}>{error}</p>
+        <p id={`${id}-description`} class={errorClass}>
+          {error}
+        </p>
       ) : hint ? (
-        <p class={hintClass}>{hint}</p>
+        <p id={`${id}-description`} class={hintClass}>
+          {hint}
+        </p>
       ) : null}
     </div>
   );
@@ -81,6 +85,7 @@ export function TextField({
         id={id}
         type={input.type ?? "text"}
         aria-invalid={invalid ? "true" : undefined}
+        aria-describedby={invalid || hint ? `${id}-description` : undefined}
         class={`${fieldBase} ${invalid ? fieldInvalid : fieldValid}`}
         {...input}
       />
