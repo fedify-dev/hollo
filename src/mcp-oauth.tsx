@@ -112,9 +112,16 @@ export function createMcpOAuth(
     });
   });
 
-  app.get(`${mcpIssuerPath}/authorize`, loginRequired, async (c) => {
+  const authorizePath = `${mcpIssuerPath}/authorize`;
+  app.use(authorizePath, async (c, next) => {
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
+    c.header("Content-Security-Policy", "frame-ancestors 'none'");
+    c.header("X-Frame-Options", "DENY");
+    await next();
+  });
+
+  app.get(authorizePath, loginRequired, async (c) => {
     const request = new URL(c.req.url);
     const authorization = await checkAuthorization(request, c.req.raw.signal);
     if (authorization == null) return c.json({ error: "invalid_request" }, 400);
@@ -175,9 +182,7 @@ export function createMcpOAuth(
     );
   });
 
-  app.post(`${mcpIssuerPath}/authorize`, csrf(), loginRequired, async (c) => {
-    c.header("Cache-Control", "no-store");
-    c.header("Referrer-Policy", "no-referrer");
+  app.post(authorizePath, csrf(), loginRequired, async (c) => {
     const authorization = await checkAuthorization(
       new URL(c.req.url),
       c.req.raw.signal,

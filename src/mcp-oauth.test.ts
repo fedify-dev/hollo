@@ -20,6 +20,13 @@ const callback = "https://client.test/callback";
 const verifier = "a".repeat(43);
 const challenge = createHash("sha256").update(verifier).digest("base64url");
 
+function expectNoFraming(response: Response): void {
+  expect(response.headers.get("Content-Security-Policy")).toBe(
+    "frame-ancestors 'none'",
+  );
+  expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+}
+
 const app = new Hono().route("/", createMcpOAuth(origin));
 app.route("/settings/mcp", mcpSettings);
 mountMcp(app, { webOrigin: origin, authenticate: authenticateMcpOAuthToken });
@@ -56,6 +63,7 @@ describe("MCP OAuth issuer", () => {
       headers,
     });
     expect(consent.status).toBe(200);
+    expectNoFraming(consent);
     const markup = await consent.text();
     expect(markup).toContain("Published client");
     expect(markup).toContain(`<code>${clientId}</code>`);
@@ -65,12 +73,14 @@ describe("MCP OAuth issuer", () => {
       body: new URLSearchParams({ decision: "allow", account: account.id }),
     });
     expect(decision.status).toBe(303);
+    expectNoFraming(decision);
     const redirect = new URL(decision.headers.get("Location")!);
     params.set("redirect_uri", `${callback}/unregistered`);
     const rejected = await issuerApp.request(`/oauth/mcp/authorize?${params}`, {
       headers,
     });
     expect(rejected.status).toBe(400);
+    expectNoFraming(rejected);
     expect(rejected.headers.get("Location")).toBeNull();
 
     const token = await issuerApp.request("/oauth/mcp/token", {
@@ -139,6 +149,7 @@ describe("MCP OAuth issuer", () => {
       { headers },
     );
     expect(wrongCallback.status).toBe(400);
+    expectNoFraming(wrongCallback);
     expect(wrongCallback.headers.get("Location")).toBeNull();
     for (const override of [
       { resource: `${origin}/api` },
@@ -153,6 +164,7 @@ describe("MCP OAuth issuer", () => {
     }
     const consent = await app.request(authorize(query), { headers });
     expect(consent.status).toBe(200);
+    expectNoFraming(consent);
     expect(await consent.text()).toContain("client.test");
     const decision = (value: string, requestHeaders = headers) =>
       app.request(authorize(query), {
@@ -168,6 +180,7 @@ describe("MCP OAuth issuer", () => {
         .status,
     ).toBe(403);
     const deny = await decision("deny");
+    expectNoFraming(deny);
     const denied = new URL(deny.headers.get("Location")!);
     expect(denied.searchParams.get("state")).toBe("client-state");
     expect(denied.searchParams.get("error")).toBe("access_denied");
