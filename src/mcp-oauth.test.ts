@@ -41,6 +41,7 @@ describe("MCP OAuth issuer", () => {
       const publishedCallback = `http://${host}/callback`;
       const callback = `http://${host}:53268/callback`;
       const account = await createAccount();
+      const secondAccount = await createAccount({ username: "second" });
       const issuerApp = createMcpOAuth(origin, async (id) =>
         id === clientId
           ? { name: "Published client", redirectUris: [publishedCallback] }
@@ -74,6 +75,18 @@ describe("MCP OAuth issuer", () => {
       const markup = await consent.text();
       expect(markup).toContain("Published client");
       expect(markup).toContain(`<code>${clientId}</code>`);
+      expect(markup).toContain("Choose an account to authorize");
+      expect(markup).toContain("Test: hollo");
+      expect(markup).toContain("@second@hollo.test");
+      const accountInputs = markup
+        .match(/<input\b[^>]*>/g)
+        ?.filter((item) => item.includes('name="account"'));
+      expect(accountInputs).toHaveLength(2);
+      expect(accountInputs?.[0]).toContain(`value="${account.id}"`);
+      expect(accountInputs?.[0]).toContain('type="radio"');
+      expect(accountInputs?.[0]).toContain("checked");
+      expect(accountInputs?.[1]).toContain(`value="${secondAccount.id}"`);
+      expect(accountInputs?.[1]).not.toContain("checked");
       for (const scope of ["mcp:followers", "mcp:direct"]) {
         const checkbox = markup
           .match(/<input\b[^>]*>/g)
@@ -88,7 +101,7 @@ describe("MCP OAuth issuer", () => {
           headers,
           body: new URLSearchParams({
             decision: "allow",
-            account: account.id,
+            account: secondAccount.id,
             ...(host === "[::1]" ? { protected_scopes: "mcp:direct" } : {}),
           }),
         },
@@ -132,9 +145,18 @@ describe("MCP OAuth issuer", () => {
       expect(await wrongPort.json()).toEqual({ error: "invalid_grant" });
       const token = await requestToken(callback);
       expect(token.status).toBe(200);
-      expect(await token.json()).toMatchObject({
+      const body = await token.json();
+      expect(body).toMatchObject({
         scope: host === "[::1]" ? "mcp:read mcp:direct" : "mcp:read",
       });
+      expect(
+        await authenticateMcpOAuthToken(
+          new Request(resource, {
+            headers: { Authorization: `Bearer ${body.access_token}` },
+          }),
+          new URL(resource),
+        ),
+      ).toMatchObject({ extra: { accountOwnerId: secondAccount.id } });
     },
   );
 

@@ -4,7 +4,7 @@ import { csrf } from "hono/csrf";
 import { z } from "zod";
 
 import { DashboardLayout } from "./components/DashboardLayout";
-import { CheckboxField, SelectField, SubmitButton } from "./components/forms";
+import { CheckboxField, SubmitButton } from "./components/forms";
 import { db } from "./db";
 import { loginRequired } from "./login";
 import { loadMcpClientMetadata, mcpRedirectUri } from "./mcp-client-metadata";
@@ -151,6 +151,7 @@ export function createMcpOAuth(
     const protectedScopes = data.scope.filter(isMcpProtectedScope);
     const owners = await db.query.accountOwners.findMany({
       orderBy: { handle: "asc" },
+      with: { account: { columns: { name: true, handle: true } } },
     });
     return c.html(
       <DashboardLayout title="Hollo: Authorize MCP" selectedMenu="mcp">
@@ -178,11 +179,41 @@ export function createMcpOAuth(
             action={`${mcpIssuerPath}/authorize${request.search}`}
             class="space-y-3"
           >
-            <SelectField id="mcp-owner" name="account" label="Account" required>
-              {owners.map((owner) => (
-                <option value={owner.id}>{owner.handle}</option>
-              ))}
-            </SelectField>
+            {owners.length > 0 ? (
+              <fieldset class="space-y-2">
+                <legend class="text-sm font-medium text-neutral-800 dark:text-neutral-200">
+                  Choose an account to authorize
+                </legend>
+                {owners.map(({ id, account }, index) => (
+                  <label
+                    for={`mcp-owner-${id}`}
+                    class="flex cursor-pointer items-start gap-3 rounded-md border border-neutral-200 bg-white p-3 transition-colors hover:border-brand-400 has-[:checked]:border-brand-500 has-[:checked]:bg-brand-50 dark:border-neutral-800 dark:bg-neutral-950 dark:hover:border-brand-600 dark:has-[:checked]:bg-brand-950/40 motion-reduce:transition-none"
+                  >
+                    <input
+                      id={`mcp-owner-${id}`}
+                      type="radio"
+                      name="account"
+                      value={id}
+                      checked={index === 0}
+                      required
+                      class="mt-1 size-4 shrink-0 accent-brand-600 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 dark:accent-brand-500 dark:focus-visible:ring-offset-neutral-950"
+                    />
+                    <span class="min-w-0 flex-1">
+                      <span class="block break-words font-semibold text-neutral-900 dark:text-neutral-100">
+                        {account.name || account.handle}
+                      </span>
+                      {account.name && (
+                        <span class="mt-0.5 block break-all text-xs text-neutral-600 dark:text-neutral-400">
+                          {account.handle}
+                        </span>
+                      )}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            ) : (
+              <p>Create a local account before authorizing a client.</p>
+            )}
             {protectedScopes.length > 0 && (
               <fieldset class="space-y-2">
                 <legend class="font-medium">Optional non-public access</legend>
