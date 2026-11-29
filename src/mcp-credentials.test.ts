@@ -21,7 +21,7 @@ import { mcpManualTokens } from "./schema";
 
 const resource = new URL("https://hollo.test/mcp");
 const credentials = (secret: string) => ({
-  Authorization: `Bearer ${secret}`,
+  Authorization: `Bearer  ${secret}`,
 });
 const authenticate = (secret: string) =>
   authenticateManualMcpToken(

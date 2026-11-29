@@ -4,6 +4,7 @@ import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { db, type DatabaseLike } from "./db";
+import { getMcpBearerCredential } from "./mcp-bearer";
 import { mcpScopeDependencyError } from "./mcp-permissions";
 import { mcpManualTokens, mcpScopeEnum } from "./schema";
 import { type Uuid, uuidv7 } from "./uuid";
@@ -79,9 +80,7 @@ export async function authenticateManualMcpToken(
   resource: URL,
   database: DatabaseLike = db,
 ) {
-  const authorization = request.headers.get("Authorization");
-  const match = /^Bearer ([^\s]+)$/i.exec(authorization ?? "");
-  const secret = match?.[1];
+  const secret = getMcpBearerCredential(request);
   if (secret == null || !secretPattern.test(secret)) return null;
 
   const [token] = await database

@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt, sql } from "drizzle-orm";
 
 import { db, type DatabaseLike } from "./db";
+import { getMcpBearerCredential } from "./mcp-bearer";
 import { mcpOAuthGrants, mcpOAuthTokens } from "./schema";
 
 const tokenLifetime = 3600;
@@ -75,9 +76,7 @@ export async function authenticateMcpOAuthToken(
   resource: URL,
   database: DatabaseLike = db,
 ) {
-  const secret = /^Bearer ([^\s]+)$/i.exec(
-    request.headers.get("Authorization") ?? "",
-  )?.[1];
+  const secret = getMcpBearerCredential(request);
   if (secret == null || !tokenPattern.test(secret)) return null;
 
   const [token] = await database

@@ -7,6 +7,7 @@ import { Hono } from "hono";
 
 import metadata from "../package.json" with { type: "json" };
 import type { DatabaseLike } from "./db";
+import { getMcpBearerCredential } from "./mcp-bearer";
 import {
   mcpIssuerPath,
   mcpResourceMetadataPath,
@@ -71,7 +72,14 @@ export function mountMcp(app: Hono, options: McpOptions): void {
     const authInfo = await options.authenticate(request, resource);
     if (authInfo == null) {
       const metadata = new URL(mcpResourceMetadataPath, base).href;
-      c.header("WWW-Authenticate", `Bearer resource_metadata="${metadata}"`);
+      const error =
+        getMcpBearerCredential(request) == null
+          ? ""
+          : ', error="invalid_token"';
+      c.header(
+        "WWW-Authenticate",
+        `Bearer resource_metadata="${metadata}"${error}`,
+      );
       return c.text("Unauthorized", 401);
     }
     const response = await handler.fetch(request, {

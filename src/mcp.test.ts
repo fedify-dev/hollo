@@ -35,6 +35,14 @@ describe("MCP transport", () => {
       `Bearer resource_metadata="${webOrigin}/.well-known/oauth-protected-resource/mcp"`,
     );
     expect(response.headers.get("Cache-Control")).toBe("no-store");
+    const rejected = await app.request("/mcp", {
+      method: "POST",
+      headers: { Authorization: "Bearer  rejected" },
+    });
+    expect(rejected.status).toBe(401);
+    expect(rejected.headers.get("WWW-Authenticate")).toBe(
+      `Bearer resource_metadata="${webOrigin}/.well-known/oauth-protected-resource/mcp", error="invalid_token"`,
+    );
   });
 
   it("rejects a foreign Origin before authenticating", async () => {
