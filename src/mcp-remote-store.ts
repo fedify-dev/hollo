@@ -28,7 +28,7 @@ type PreparedPost = {
     NewPost,
     "id" | "accountId" | "replyTargetId" | "type" | "visibility"
   > & {
-    type: "Note" | "Article";
+    type: "Note" | "Article" | "Question";
     visibility: "public" | "unlisted";
   };
   parentIri: string | null;
@@ -112,6 +112,7 @@ export function prepareMcpRemotePost(
   object: vocab.Object,
   actor: vocab.Actor,
   handle: string,
+  existingQuestionOnly = false,
 ): PreparedPost | null {
   const account = prepareMcpRemoteAccount(local, actor, handle);
   const id = object.id;
@@ -129,7 +130,9 @@ export function prepareMcpRemotePost(
       ? "Article"
       : object instanceof vocab.Note
         ? "Note"
-        : null;
+        : existingQuestionOnly && object instanceof vocab.Question
+          ? "Question"
+          : null;
   if (type == null) return null;
   const published = toDate(object.published);
   const updated = toDate(object.updated);
@@ -219,21 +222,29 @@ export async function saveMcpRemotePost(
           )
           .limit(1)
           .for("share");
-  const [inserted] = await tx
-    .insert(posts)
-    .values({
-      ...prepared.post,
-      id: uuidv7(
-        Math.max(
-          0,
-          +(prepared.post.published ?? prepared.post.updated ?? new Date()),
-        ),
-      ),
-      accountId: account.id,
-      replyTargetId: parent?.id ?? null,
-    })
-    .onConflictDoNothing({ target: posts.iri })
-    .returning({ id: posts.id });
+  // MCP can refresh a stored poll, but only federation imports poll data.
+  const [inserted] =
+    prepared.post.type === "Question"
+      ? []
+      : await tx
+          .insert(posts)
+          .values({
+            ...prepared.post,
+            id: uuidv7(
+              Math.max(
+                0,
+                +(
+                  prepared.post.published ??
+                  prepared.post.updated ??
+                  new Date()
+                ),
+              ),
+            ),
+            accountId: account.id,
+            replyTargetId: parent?.id ?? null,
+          })
+          .onConflictDoNothing({ target: posts.iri })
+          .returning({ id: posts.id });
   if (inserted != null) {
     if (observedAt != null) {
       await recordMcpPostObservation(prepared.post.iri, observedAt, false, tx);

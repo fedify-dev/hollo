@@ -284,6 +284,7 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
         observed.object,
         author.actor,
         author.handle,
+        refresh && cached != null,
       );
       const published = prepared?.post.published;
       if (

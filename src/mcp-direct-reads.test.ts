@@ -12,7 +12,7 @@ import { isMcpPostVisible } from "./mcp-post-observations";
 import { createMcpLocalReads } from "./mcp-read";
 import { createMcpRemoteLoader, McpRemoteLoadError } from "./mcp-remote-loader";
 import { McpRemoteWriteUnauthorized } from "./mcp-remote-write";
-import { accounts, blocks, mcpPostObservations, posts } from "./schema";
+import { accounts, blocks, mcpPostObservations, polls, posts } from "./schema";
 import { uuidv7 } from "./uuid";
 
 const local = new URL("https://hollo.test");
@@ -216,6 +216,39 @@ describe("MCP direct reads", () => {
       .values({ accountId: context1.owner, blockedAccountId: profile!.id });
     expect(await f.reads.getAccount(context1, author, true)).toBeNull();
     expect(await f.reads.getPost(context1, post)).toBeNull();
+  });
+
+  it("refreshes existing public polls without replacing stored poll data", async () => {
+    const ctx = await context();
+    const f = fixture();
+    f.setPostFields({ type: "Question" });
+    expect(await f.reads.getPost(ctx, post, true)).toBeNull();
+    const account = await f.reads.getAccount(ctx, author);
+    const pollId = uuidv7();
+    const id = uuidv7();
+    await db
+      .insert(polls)
+      .values({ id: pollId, expires: new Date(), votersCount: 3 });
+    await db.insert(posts).values({
+      id,
+      pollId,
+      accountId: account!.id,
+      iri: post,
+      type: "Question",
+      visibility: "public",
+      published: new Date("2025-01-01"),
+    });
+    f.setText("Updated poll prompt");
+    expect(await f.reads.getPost(ctx, post, true)).toMatchObject({
+      post: { id, text: "Updated poll prompt" },
+      stale: false,
+    });
+    expect(await db.select().from(posts)).toMatchObject([
+      { id, pollId, type: "Question" },
+    ]);
+    expect(await db.select().from(polls)).toMatchObject([
+      { id: pollId, votersCount: 3 },
+    ]);
   });
 
   it("refreshes only prepared actor fields and preserves the name when the origin omits it", async () => {
