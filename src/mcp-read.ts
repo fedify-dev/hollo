@@ -389,7 +389,7 @@ export function createMcpLocalReads(
       let ancestor = root.replyTargetId;
       while (ancestor != null && ancestors.length < 32 && !seen.has(ancestor)) {
         const [parent] = await postQuery()
-          .where(and(visiblePost(owner, true), eq(posts.id, ancestor)))
+          .where(and(visiblePost(owner), eq(posts.id, ancestor)))
           .limit(1);
         if (parent == null) break;
         ancestors.unshift(parent);
@@ -403,7 +403,7 @@ export function createMcpLocalReads(
         const children = await postQuery()
           .where(
             and(
-              visiblePost(owner, true),
+              visiblePost(owner),
               inArray(posts.replyTargetId, frontier),
               notInArray(posts.id, [...seen]),
             ),
@@ -427,7 +427,7 @@ export function createMcpLocalReads(
         ancestors.length === 32 && ancestor != null && !seen.has(ancestor)
           ? (
               await postQuery()
-                .where(and(visiblePost(owner, true), eq(posts.id, ancestor)))
+                .where(and(visiblePost(owner), eq(posts.id, ancestor)))
                 .limit(1)
             ).length !== 0
           : false;

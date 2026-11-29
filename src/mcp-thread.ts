@@ -73,22 +73,18 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
     backfill = false,
   ) {
     await checkMcpReadAccess(context);
-    const mayReadProtected =
-      context.postPermissions?.followers || context.postPermissions?.direct;
-    const scoped = mayReadProtected
-      ? await createMcpLocalReads(
-          isMcpPostVisible,
-          undefined,
-          context.postPermissions,
-        ).getThread(context.owner, identifier)
-      : null;
+    const localReads =
+      context.postPermissions?.followers || context.postPermissions?.direct
+        ? createMcpLocalReads(
+            isMcpPostVisible,
+            undefined,
+            context.postPermissions,
+          )
+        : reads;
+    let baseline = await localReads.getThread(context.owner, identifier);
     const protectedRoot =
-      scoped?.post.visibility === "private" ||
-      scoped?.post.visibility === "direct";
-    let baseline =
-      (!backfill || protectedRoot) && scoped != null
-        ? scoped
-        : await reads.getThread(context.owner, identifier);
+      baseline?.post.visibility === "private" ||
+      baseline?.post.visibility === "direct";
     if (
       baseline != null &&
       URL.canParse(identifier) &&
@@ -213,10 +209,15 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
         ? null
         : await canonical(
             rootIri,
-            () => reads.getThread(context.owner, rootIri),
+            () => localReads.getThread(context.owner, rootIri),
             (thread) => thread.post.iri,
           );
       await checkMcpReadAccess(context);
+      if (
+        current?.post.visibility === "private" ||
+        current?.post.visibility === "direct"
+      )
+        return null;
       if (current == null || excluded.size === 0) return current;
       // Do not use a cached node or pass through it just because a confirmed
       // suppression could not be written during this call.

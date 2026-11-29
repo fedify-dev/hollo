@@ -227,11 +227,26 @@ describe("Local MCP read services", () => {
     expect(await direct.getPost(stranger.id, postUrl("message"))).toBeNull();
     expect(await direct.getThread(owner.id, postUrl("message"))).toMatchObject({
       post: { id: message, visibility: "direct" },
-      replies: [{ id: reply, visibility: "direct" }],
+      replies: [],
+    });
+    expect(await direct.getThread(owner.id, postUrl("reply"))).toMatchObject({
+      post: { id: reply, reply_to: null },
+      ancestors: [],
     });
     expect(
       await direct.search(owner.id, { query: "MCP fixtures", type: "posts" }),
     ).toMatchObject({ posts: [] });
+    const publicRoot = await createPost(author.id, "public-root");
+    await createPost(owner.id, "direct-relative", {
+      visibility: "direct",
+      replyTargetId: publicRoot,
+    });
+    expect(
+      await direct.getThread(owner.id, postUrl("public-root")),
+    ).toMatchObject({
+      replies: [],
+      truncated: false,
+    });
   });
 
   it("bounds visible thread traversal and terminates when links form a cycle", async () => {

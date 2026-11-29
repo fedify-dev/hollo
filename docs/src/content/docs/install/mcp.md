@@ -88,13 +88,13 @@ Disabling MCP does not remove accounts or posts already saved by the tools.
 Choose permissions
 ------------------
 
-| Dashboard permission                                        | OAuth scope     | Tools                                                                       |
-| ----------------------------------------------------------- | --------------- | --------------------------------------------------------------------------- |
-| Search and look up public and unlisted posts and accounts   | `mcp:read`      | `search`, `get_account`, `get_post`, `get_thread`, `list_account_posts`     |
-| Read bookmarks                                              | `mcp:bookmarks` | `list_bookmarks` for the approved account                                   |
-| Read home and list timelines                                | `mcp:timelines` | `get_timeline` for the approved account's home timeline or one of its lists |
-| Also read followers-only posts you can see                  | `mcp:followers` | Extends the post visibility of tools the account already granted            |
-| Also read direct messages in posts or threads opened by URL | `mcp:direct`    | Extends only `get_post` and `get_thread`                                    |
+| Dashboard permission                                      | OAuth scope     | Tools                                                                       |
+| --------------------------------------------------------- | --------------- | --------------------------------------------------------------------------- |
+| Search and look up public and unlisted posts and accounts | `mcp:read`      | `search`, `get_account`, `get_post`, `get_thread`, `list_account_posts`     |
+| Read bookmarks                                            | `mcp:bookmarks` | `list_bookmarks` for the approved account                                   |
+| Read home and list timelines                              | `mcp:timelines` | `get_timeline` for the approved account's home timeline or one of its lists |
+| Also read followers-only posts you can see                | `mcp:followers` | Extends the post visibility of tools the account already granted            |
+| Also read direct messages explicitly opened by URL        | `mcp:direct`    | Extends only `get_post` and `get_thread`                                    |
 
 Each dashboard permission corresponds to the OAuth scope in the same row.
 The permissions do not
@@ -132,7 +132,10 @@ when its response is inconclusive.
 
 `get_thread` reads only stored posts unless `backfill: true` is requested.
 Backfill can fetch and store a bounded set of public and unlisted replies
-and ancestors. An explicitly opened non-public thread stays local and reports
+and ancestors. It also includes stored followers-only relatives when the
+client is authorized to read them. Direct messages appear only when explicitly
+requested by their own URL, not as ancestors or replies. An explicitly opened
+non-public thread stays local and reports
 `local_only` if backfill was requested.
 `finished` means the bounded traversal completed, not that Hollo found every
 reply. A `partial` result lists reasons such as `limit` or `storage_failed`.

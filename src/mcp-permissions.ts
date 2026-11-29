@@ -5,7 +5,7 @@ export const mcpScopeLabels: Record<McpScope, string> = {
   "mcp:bookmarks": "Read bookmarks",
   "mcp:timelines": "Read home and list timelines",
   "mcp:followers": "Also read followers-only posts you can see",
-  "mcp:direct": "Also read direct messages in posts or threads opened by URL",
+  "mcp:direct": "Also read direct messages explicitly opened by URL",
 };
 
 export const mcpProtectedScopes = ["mcp:followers", "mcp:direct"] as const;

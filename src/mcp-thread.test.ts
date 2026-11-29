@@ -117,6 +117,50 @@ describe("MCP thread backfill", () => {
     expect(f.makeLoader).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])(
+    "keeps authorized stored followers-only replies during backfill (remote: %s)",
+    async (remote) => {
+      const f = fixture();
+      const ctx = await context();
+      const iri = remote ? root : "https://hollo.test/posts/root";
+      let rootId;
+      if (remote) {
+        rootId = (await f.direct.getPost(ctx, iri))!.post.id;
+      } else {
+        rootId = uuidv7();
+        await db.insert(posts).values({
+          id: rootId,
+          iri,
+          accountId: ctx.owner,
+          type: "Note",
+          visibility: "public",
+          published: new Date(),
+        });
+      }
+      const replyIri = "https://hollo.test/posts/private-reply";
+      await db.insert(posts).values({
+        id: uuidv7(),
+        iri: replyIri,
+        accountId: ctx.owner,
+        type: "Note",
+        visibility: "private",
+        published: new Date(),
+        replyTargetId: rootId,
+      });
+      expect(await f.getThread(ctx, iri, true)).toMatchObject({ replies: [] });
+      expect(
+        await f.getThread(
+          { ...ctx, postPermissions: { followers: true } },
+          iri,
+          true,
+        ),
+      ).toMatchObject({
+        replies: [{ iri: replyIri, visibility: "private", stored: true }],
+      });
+      expect(f.documentLoader).not.toHaveBeenCalledWith(replyIri);
+    },
+  );
+
   it("persists open ancestors and replies without following protected or unrelated edges", async () => {
     const f = fixture();
     const ctx = await context();
