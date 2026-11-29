@@ -6,7 +6,11 @@ import { extractText } from "./html";
 import type { McpPostPermissions } from "./mcp-permissions";
 import {
   beginMcpPostObservation,
+  fenceMcpPostCheck,
+  finishMcpPostCheck,
   isMcpPostVisible,
+  lockMcpPostCheck,
+  type McpPostCheck,
   recordMcpPostObservation,
 } from "./mcp-post-observations";
 import { createMcpLocalReads } from "./mcp-read";
@@ -90,13 +94,13 @@ export async function suppressStoredMcpPost(
   context: McpReadContext,
   iri: string,
   startedAt: string,
+  check?: McpPostCheck,
 ) {
   // Once the origin has supplied decisive evidence, commit it within the
   // write deadline even if the separate remote-fetch budget has ended.
-  await writePreparedMcpRemote(
-    context.signal,
-    context.authorize,
-    async (tx) => {
+  const persist = () =>
+    writePreparedMcpRemote(context.signal, context.authorize, async (tx) => {
+      if (check != null && !(await lockMcpPostCheck(check, tx))) return;
       const [stored] = await tx
         .select({ id: posts.id })
         .from(posts)
@@ -117,7 +121,46 @@ export async function suppressStoredMcpPost(
       if (stored != null) {
         await recordMcpPostObservation(iri, startedAt, true, tx);
       }
-    },
+      if (check != null) await finishMcpPostCheck(check, tx);
+    });
+  try {
+    await persist();
+  } catch (error) {
+    if (check == null || error instanceof McpRemoteWriteUnauthorized)
+      throw error;
+    context.signal.throwIfAborted();
+    // The committed fence stays in place if this bounded retry also fails.
+    await persist();
+  }
+}
+
+export async function observeMcpStoredPost(
+  context: McpReadContext,
+  loader: Parameters<typeof observeMcpRemotePost>[0],
+  iri: string,
+  canonicalIri: string | undefined,
+  startedAt: string,
+) {
+  const check =
+    canonicalIri !== iri
+      ? null
+      : await writePreparedMcpRemote(context.signal, context.authorize, (tx) =>
+          fenceMcpPostCheck(iri, startedAt, tx),
+        );
+  if (check === false)
+    return { observed: { kind: "unverified" } as const, check: null };
+  const observed = await observeMcpRemotePost(loader, iri, canonicalIri);
+  return { observed, check };
+}
+
+export async function releaseMcpPostCheck(
+  context: McpReadContext,
+  check: McpPostCheck | null,
+) {
+  // An inconclusive lookup must not remove a fence left by an earlier check.
+  if (check == null || check.inherited) return;
+  await writePreparedMcpRemote(context.signal, context.authorize, (tx) =>
+    finishMcpPostCheck(check, tx),
   );
 }
 
@@ -270,13 +313,16 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
         )?.iri;
       const startedAt = await beginMcpPostObservation();
       const loader = makeLoader(context.signal);
-      let observed = await observeMcpRemotePost(
+      let { observed, check } = await observeMcpStoredPost(
+        context,
         loader,
         target.href,
         canonicalIri,
+        startedAt,
       );
       await checkMcpReadAccess(context);
       if (observed.kind === "temporary" && cached != null) {
+        await releaseMcpPostCheck(context, check);
         const current = await localReads.getPost(context.owner, cached.iri);
         await checkMcpReadAccess(context);
         return current?.id === cached.id
@@ -284,36 +330,64 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
           : null;
       }
       if (observed.kind === "non_public" && canonicalIri != null) {
-        await suppressStoredMcpPost(context, canonicalIri, startedAt);
+        await suppressStoredMcpPost(
+          context,
+          canonicalIri,
+          startedAt,
+          check ?? undefined,
+        );
         return null;
       }
-      if (observed.kind !== "public" || observed.object.id == null) return null;
+      if (observed.kind !== "public" || observed.object.id == null) {
+        await releaseMcpPostCheck(context, check);
+        return null;
+      }
       const iri = observed.object.id.href;
       // A display URL can discover an IRI, but cannot restore exposure.
       if (iri !== target.href) {
         if (mcpRemoteUrl(iri, context.local) == null) return null;
         if (await hasStoredMcpProtectedPost(iri)) return null;
-        observed = await observeMcpRemotePost(loader, iri, iri);
+        ({ observed, check } = await observeMcpStoredPost(
+          context,
+          loader,
+          iri,
+          iri,
+          startedAt,
+        ));
         await checkMcpReadAccess(context);
         if (observed.kind === "non_public") {
-          await suppressStoredMcpPost(context, iri, startedAt);
+          await suppressStoredMcpPost(
+            context,
+            iri,
+            startedAt,
+            check ?? undefined,
+          );
+          return null;
         }
-        if (observed.kind !== "public") return null;
+        if (observed.kind !== "public") {
+          await releaseMcpPostCheck(context, check);
+          return null;
+        }
       }
       const attribution = observed.object.attributionId;
       if (
         attribution == null ||
         attribution.origin !== new URL(iri).origin ||
         mcpRemoteUrl(attribution.href, context.local) == null
-      )
+      ) {
+        await releaseMcpPostCheck(context, check);
         return null;
+      }
       const author = await observeMcpRemoteActor(
         loader,
         attribution.href,
         attribution.href,
       );
       await checkMcpReadAccess(context);
-      if (author == null) return null;
+      if (author == null) {
+        await releaseMcpPostCheck(context, check);
+        return null;
+      }
       const prepared = prepareMcpRemotePost(
         context.local,
         observed.object,
@@ -329,6 +403,7 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
         published == null ||
         +published > Date.now() + 5 * 60_000
       ) {
+        await releaseMcpPostCheck(context, check);
         return null;
       }
       let stored: { id: Uuid };
@@ -336,9 +411,23 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
         stored = await writePreparedMcpRemote(
           loader.signal,
           context.authorize,
-          (tx) => saveMcpRemotePost(tx, prepared, startedAt),
+          async (tx) => {
+            if (check != null && !(await lockMcpPostCheck(check, tx))) {
+              throw new McpRemoteStoreConflict();
+            }
+            const saved = await saveMcpRemotePost(
+              tx,
+              prepared,
+              startedAt,
+              check?.inherited,
+            );
+            if (check != null) await finishMcpPostCheck(check, tx);
+            return saved;
+          },
         );
       } catch (error) {
+        if (!(error instanceof McpRemoteWriteUnauthorized))
+          await releaseMcpPostCheck(context, check);
         if (!(error instanceof McpRemoteStoreConflict)) throw error;
         return null;
       }

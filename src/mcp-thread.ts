@@ -7,6 +7,8 @@ import {
   hasStoredMcpProtectedPost,
   type McpReadContext,
   mcpRemoteUrl,
+  observeMcpStoredPost,
+  releaseMcpPostCheck,
   suppressStoredMcpPost,
 } from "./mcp-direct-reads";
 import {
@@ -16,7 +18,6 @@ import {
 import { createMcpLocalReads, McpReadError } from "./mcp-read";
 import { observeMcpRemoteActor } from "./mcp-remote-actor";
 import { createMcpRemoteLoader, McpRemoteLoadError } from "./mcp-remote-loader";
-import { observeMcpRemotePost } from "./mcp-remote-post";
 import {
   McpRemoteStoreConflict,
   prepareMcpRemotePost,
@@ -170,21 +171,49 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
       if (mcpRemoteUrl(iri, context.local) == null) return null;
       if (await hasStoredMcpProtectedPost(iri)) return null;
       const previousFailures = budgetFailures;
-      const observation = await observeMcpRemotePost(
-        bounded,
-        iri,
-        discover ? undefined : iri,
-      );
+      let result;
+      try {
+        result = await observeMcpStoredPost(
+          context,
+          bounded,
+          iri,
+          discover ? undefined : iri,
+          startedAt,
+        );
+      } catch (error) {
+        if (error instanceof McpRemoteWriteUnauthorized) throw error;
+        context.signal.throwIfAborted();
+        reasons.add("storage_failed");
+        return null;
+      }
+      const { observed: observation, check } = result;
       await checkMcpReadAccess(context);
       if (observation.kind === "non_public") {
         excluded.add(iri);
         try {
-          await suppressStoredMcpPost(context, iri, startedAt);
+          await suppressStoredMcpPost(
+            context,
+            iri,
+            startedAt,
+            check ?? undefined,
+          );
         } catch (error) {
           if (error instanceof McpRemoteWriteUnauthorized) throw error;
           context.signal.throwIfAborted();
           reasons.add("storage_failed");
         }
+        return null;
+      }
+      try {
+        await releaseMcpPostCheck(context, check);
+      } catch (error) {
+        if (error instanceof McpRemoteWriteUnauthorized) throw error;
+        context.signal.throwIfAborted();
+        reasons.add("storage_failed");
+        return null;
+      }
+      if (check?.inherited) {
+        reasons.add("storage_failed");
         return null;
       }
       if (observation.kind !== "public") {

@@ -7,7 +7,9 @@ import { createAccount } from "../tests/helpers/oauth";
 import { db } from "./db";
 import { createMcpDirectReads } from "./mcp-direct-reads";
 import { recordMcpPostObservation } from "./mcp-post-observations";
+import * as observations from "./mcp-post-observations";
 import { createMcpRemoteLoader, McpRemoteLoadError } from "./mcp-remote-loader";
+import * as remoteStore from "./mcp-remote-store";
 import { createMcpThreadReads } from "./mcp-thread";
 import { blocks, mcpPostObservations, mutes, posts } from "./schema";
 import { isUuid, uuidv7 } from "./uuid";
@@ -256,7 +258,7 @@ describe("MCP thread backfill", () => {
     f.documents.set(child, note(child, { inReplyTo: root }));
     f.documents.set(list, { id: list, type: "Collection", items: [child] });
     const write = vi
-      .spyOn(db, "transaction")
+      .spyOn(remoteStore, "saveMcpRemotePost")
       .mockRejectedValueOnce(new Error("Write unavailable"));
     try {
       const result = await f.getThread(ctx, root, true);
@@ -290,7 +292,7 @@ describe("MCP thread backfill", () => {
     f.documents.set(child, note(child, { inReplyTo: root }));
     f.documents.set(list, { id: list, type: "Collection", items: [child] });
     const write = vi
-      .spyOn(db, "transaction")
+      .spyOn(remoteStore, "saveMcpRemotePost")
       .mockRejectedValueOnce(new Error("Write unavailable"));
     try {
       expect(await f.getThread(ctx, display, true)).toMatchObject({
@@ -313,7 +315,7 @@ describe("MCP thread backfill", () => {
     f.documents.set(root, note(root, { inReplyTo: parent }));
     f.documents.set(parent, note(parent));
     const write = vi
-      .spyOn(db, "transaction")
+      .spyOn(remoteStore, "saveMcpRemotePost")
       .mockRejectedValueOnce(new Error("Write unavailable"));
     try {
       expect(await f.getThread(ctx, root, true)).toMatchObject({
@@ -360,7 +362,7 @@ describe("MCP thread backfill", () => {
     const display = uri("entry");
     f.documents.set(display, note(root));
     const write = vi
-      .spyOn(db, "transaction")
+      .spyOn(remoteStore, "saveMcpRemotePost")
       .mockRejectedValueOnce(new Error("Write unavailable"));
     try {
       expect(await f.getThread(ctx, display, true)).toMatchObject({
@@ -416,7 +418,8 @@ describe("MCP thread backfill", () => {
     });
     f.documents.set(hidden, { id: hidden, type: "Tombstone" });
     const write = vi
-      .spyOn(db, "transaction")
+      .spyOn(observations, "recordMcpPostObservation")
+      .mockRejectedValueOnce(new Error("Write unavailable"))
       .mockRejectedValueOnce(new Error("Write unavailable"));
     try {
       expect(await f.getThread(ctx, root, true)).toMatchObject({
@@ -427,6 +430,9 @@ describe("MCP thread backfill", () => {
     } finally {
       write.mockRestore();
     }
+    expect(await createMcpThreadReads()(ctx, root)).toMatchObject({
+      replies: [{ iri: sibling }],
+    });
     expect(await db.select().from(posts)).toHaveLength(4);
   });
 

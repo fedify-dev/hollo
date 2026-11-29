@@ -206,6 +206,7 @@ export async function saveMcpRemotePost(
   tx: Transaction,
   prepared: PreparedPost,
   observedAt?: string,
+  replaceFencedBody = false,
 ) {
   if (prepared.parentIri != null && prepared.parentIri !== prepared.post.iri) {
     // Take the lock before any row locks. The later ancestry query gets a
@@ -288,7 +289,10 @@ export async function saveMcpRemotePost(
       false,
       tx,
     );
-    if (accepted && observation?.suppressed) {
+    if (
+      (accepted && observation?.suppressed) ||
+      (replaceFencedBody && (observation == null || accepted))
+    ) {
       const { contentHtml, name, summary, url, sensitive, updated } =
         prepared.post;
       await tx

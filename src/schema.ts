@@ -554,6 +554,15 @@ export const mcpPostObservations = pgTable("mcp_post_observations", {
   }).notNull(),
 });
 
+// A committed, MCP-only fence precedes remote verification of a stored post.
+export const mcpPostChecks = pgTable("mcp_post_checks", {
+  iri: text("iri").primaryKey(),
+  startedAt: timestamp("started_at", {
+    withTimezone: true,
+    mode: "string",
+  }).notNull(),
+});
+
 export const postTypeEnum = pgEnum("post_type", [
   "Article",
   "Note",

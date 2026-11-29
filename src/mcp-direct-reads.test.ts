@@ -9,6 +9,7 @@ import {
   suppressStoredMcpPost,
 } from "./mcp-direct-reads";
 import { isMcpPostVisible } from "./mcp-post-observations";
+import * as observations from "./mcp-post-observations";
 import { createMcpLocalReads } from "./mcp-read";
 import { createMcpRemoteLoader, McpRemoteLoadError } from "./mcp-remote-loader";
 import { McpRemoteWriteUnauthorized } from "./mcp-remote-write";
@@ -383,13 +384,16 @@ describe("MCP direct reads", () => {
     const fetchBudget = new AbortController();
     f.setFetchBudget(fetchBudget.signal);
     f.status(410);
-    ctx.authorize
-      .mockResolvedValueOnce(true)
-      .mockResolvedValueOnce(true)
-      .mockImplementationOnce(async () => {
-        fetchBudget.abort();
-        return true;
-      });
+    const load = f.documentLoader.getMockImplementation()!;
+    let confirmed = false;
+    f.documentLoader.mockImplementation(async (iri) => {
+      if (iri === post) confirmed = true;
+      return await load(iri);
+    });
+    ctx.authorize.mockImplementation(async () => {
+      if (confirmed) fetchBudget.abort();
+      return true;
+    });
     f.documentLoader.mockClear();
     expect(await f.reads.getPost(ctx, `${origin}/another-display`)).toBeNull();
     expect(f.documentLoader.mock.calls.map(([iri]) => iri)).toEqual([
@@ -399,6 +403,43 @@ describe("MCP direct reads", () => {
     expect(await db.select().from(mcpPostObservations)).toMatchObject([
       { iri: post, suppressed: true },
     ]);
+  });
+
+  it("keeps an uncommitted denial hidden and recovers only with newer evidence", async () => {
+    const ctx = await context();
+    const f = fixture();
+    const original = await f.reads.getPost(ctx, post);
+    f.status(410);
+    const write = vi
+      .spyOn(observations, "recordMcpPostObservation")
+      .mockRejectedValueOnce(new Error("Write unavailable"))
+      .mockRejectedValueOnce(new Error("Write unavailable"));
+    try {
+      await expect(f.reads.getPost(ctx, post, true)).rejects.toThrow(
+        "Write unavailable",
+      );
+      expect(write).toHaveBeenCalledTimes(2);
+    } finally {
+      write.mockRestore();
+    }
+    expect(await db.select().from(mcpPostObservations)).toEqual([]);
+    const read = createMcpLocalReads(isMcpPostVisible);
+    expect(await read.getPost(ctx.owner, post)).toBeNull();
+    expect(
+      await read.search(ctx.owner, { query: "First version", type: "posts" }),
+    ).toMatchObject({ posts: [] });
+    const recovered = fixture();
+    recovered.status(503);
+    expect(await recovered.reads.getPost(ctx, post, true)).toBeNull();
+    expect(await read.getPost(ctx.owner, post)).toBeNull();
+    recovered.status(null);
+    recovered.setText("Verified replacement");
+    expect(await recovered.reads.getPost(ctx, post, true)).toMatchObject({
+      post: { id: original?.post.id, text: "Verified replacement" },
+    });
+    expect(await read.getPost(ctx.owner, post)).toMatchObject({
+      text: "Verified replacement",
+    });
   });
 
   it("rolls back persistence on late permission loss inside the write transaction", async () => {

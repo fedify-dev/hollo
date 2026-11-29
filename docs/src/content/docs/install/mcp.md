@@ -141,6 +141,12 @@ Hollo can return the stored copy with `stale: true`. It does not return the
 stored copy when the remote server confirms the post is no longer public or
 when its response is inconclusive.
 
+While Hollo checks a stored remote post, it temporarily withholds the
+cached copy from MCP reads. If a check is interrupted before Hollo can
+record the result, the copy stays hidden from MCP. A later canonical
+`get_post` refresh can restore it once Hollo verifies and saves a public
+or unlisted version. This does not change Mastodon API reads.
+
 `get_thread` reads only stored posts unless `backfill: true` is requested.
 Backfill can fetch and store a bounded set of public and unlisted replies
 and ancestors. It also includes stored followers-only relatives when the
