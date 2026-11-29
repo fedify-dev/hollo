@@ -1,5 +1,5 @@
 import * as vocab from "@fedify/vocab";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { cleanDatabase } from "../tests/helpers";
@@ -82,6 +82,53 @@ describe("MCP remote persistence", () => {
       .where(eq(posts.id, another.id));
     expect(linked.replyTargetId).toBe(parent.id);
     expect(detached.replyTargetId).toBeNull();
+  });
+
+  it("cannot close a cycle through two concurrent edge repairs", async () => {
+    const iri = (name: string) => new URL(`${origin}/posts/${name}`);
+    const a = await save(prepare("a"));
+    const c = await save(prepare("c"));
+    const b = await save(prepare("b", iri("c")));
+    const d = await save(prepare("d", iri("a")));
+
+    const firstWrote = Promise.withResolvers<number>();
+    const secondStarted = Promise.withResolvers<void>();
+    const first = db.transaction(async (tx) => {
+      await saveMcpRemotePost(tx, prepare("a", iri("b")));
+      const [backend] = await tx.execute<{ pid: number }>(
+        sql`SELECT pg_backend_pid() AS pid`,
+      );
+      firstWrote.resolve(backend.pid);
+      await secondStarted.promise;
+    });
+    const second = db.transaction(async (tx) => {
+      const pid = await firstWrote.promise;
+      try {
+        const [lock] = await tx.execute<{ held: boolean }>(sql`
+          SELECT EXISTS (
+            SELECT 1 FROM pg_locks
+            WHERE pid = ${pid} AND locktype = 'advisory' AND granted
+          ) AS held
+        `);
+        expect(lock.held).toBe(true);
+      } finally {
+        secondStarted.resolve();
+      }
+      await saveMcpRemotePost(tx, prepare("c", iri("d")));
+    });
+    await Promise.all([first, second]);
+
+    const links = new Map(
+      (
+        await db
+          .select({ id: posts.id, parent: posts.replyTargetId })
+          .from(posts)
+      ).map(({ id, parent }) => [id, parent]),
+    );
+    expect(links.get(a.id)).toBe(b.id);
+    expect(links.get(b.id)).toBe(c.id);
+    expect(links.get(c.id)).toBeNull();
+    expect(links.get(d.id)).toBe(a.id);
   });
 
   it("stores an unlisted parent without promoting its visibility", async () => {

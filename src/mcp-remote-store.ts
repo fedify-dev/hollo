@@ -20,6 +20,8 @@ import { uuidv7 } from "./uuid";
 import { sanitizeHtml } from "./xss";
 
 type PreparedAccount = Omit<NewAccount, "id">;
+// Stable key reserved for MCP reply-edge writes.
+const mcpReplyEdgeLock = 0x4d43505245504c59n;
 type PreparedPost = {
   account: PreparedAccount;
   post: Omit<
@@ -194,6 +196,13 @@ export async function saveMcpRemotePost(
   prepared: PreparedPost,
   observedAt?: string,
 ) {
+  if (prepared.parentIri != null && prepared.parentIri !== prepared.post.iri) {
+    // Take the lock before any row locks. The later ancestry query gets a
+    // fresh Read Committed snapshot after any preceding repair commits.
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(${mcpReplyEdgeLock.toString()}::bigint)`,
+    );
+  }
   const account = await saveMcpRemoteAccount(tx, prepared.account);
   const [parent] =
     prepared.parentIri == null || prepared.parentIri === prepared.post.iri
