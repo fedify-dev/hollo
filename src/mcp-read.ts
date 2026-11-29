@@ -70,6 +70,8 @@ const postQuery = () =>
     .from(posts)
     .innerJoin(accounts, eq(accounts.id, posts.accountId));
 type ReadPost = Awaited<ReturnType<typeof postQuery>>[number];
+const postSearchBatchSize = 32;
+const postSearchScanLimit = 128;
 
 async function renderPost({ html, replyTargetId: _reply, ...post }: ReadPost) {
   return { ...post, url: post.url ?? post.iri, text: await extractText(html) };
@@ -139,6 +141,10 @@ function pageLimit(input: PageInput) {
   return Math.min(50, Math.max(1, input.limit ?? 20));
 }
 
+function encodeCursor(owner: Uuid, key: ScopeKey, id: Uuid) {
+  return `${id}.${signature(owner, key, id).toString("base64url")}`;
+}
+
 function page<T extends { id: Uuid }>(
   rows: T[],
   owner: Uuid,
@@ -151,7 +157,7 @@ function page<T extends { id: Uuid }>(
     items,
     next_cursor:
       last != null && rows.length > limit
-        ? `${last.id}.${signature(owner, key, last.id).toString("base64url")}`
+        ? encodeCursor(owner, key, last.id)
         : null,
   };
 }
@@ -233,6 +239,56 @@ export function createMcpLocalReads(
     return {
       posts: await Promise.all(result.items.map(renderPost)),
       next_cursor: result.next_cursor,
+    };
+  }
+
+  async function searchPosts(owner: Uuid, input: PageInput, query: string) {
+    const key = ["search", "posts", query];
+    let before = cursorId(owner, key, input.cursor);
+    const limit = pageLimit(input);
+    const needle = query.toLowerCase();
+    const matches: Awaited<ReturnType<typeof renderPost>>[] = [];
+
+    // Decode the same HTML that gets returned rather than searching markup.
+    // Each batch is private to the scan; the page limit counts matches only.
+    for (
+      let scanned = 0;
+      scanned < postSearchScanLimit;
+      scanned += postSearchBatchSize
+    ) {
+      const rows = await postQuery()
+        .where(
+          and(
+            visiblePost(owner),
+            before == null ? undefined : lt(posts.id, before),
+          ),
+        )
+        .orderBy(desc(posts.id))
+        .limit(postSearchBatchSize + 1);
+      for (const row of rows.slice(0, postSearchBatchSize)) {
+        before = row.id;
+        const result = await renderPost(row);
+        if (
+          !result.text?.toLowerCase().includes(needle) &&
+          !result.title?.toLowerCase().includes(needle)
+        )
+          continue;
+        if (matches.length === limit) {
+          return {
+            posts: matches,
+            next_cursor: encodeCursor(owner, key, matches.at(-1)!.id),
+          };
+        }
+        matches.push(result);
+      }
+      if (rows.length <= postSearchBatchSize)
+        return { posts: matches, next_cursor: null };
+    }
+    // The scan budget can end before the page fills. Resume after the last
+    // examined row, including when no match has been seen yet.
+    return {
+      posts: matches,
+      next_cursor: before == null ? null : encodeCursor(owner, key, before),
     };
   }
 
@@ -388,17 +444,7 @@ export function createMcpLocalReads(
         };
       };
       const [postResults, accountResults] = await Promise.all([
-        input.type === "accounts"
-          ? null
-          : postPage(
-              owner,
-              ["search", "posts", query],
-              input,
-              or(
-                sql`${posts.contentHtml} ILIKE ${pattern}`,
-                sql`${posts.name} ILIKE ${pattern}`,
-              ),
-            ),
+        input.type === "accounts" ? null : searchPosts(owner, input, query),
         input.type === "posts" ? null : accountSearch(),
       ]);
       return {

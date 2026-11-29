@@ -50,6 +50,68 @@ async function createPost(
 describe("Local MCP read services", () => {
   beforeEach(cleanDatabase);
 
+  it("searches decoded text before applying the match limit", async () => {
+    const { id: owner } = await createAccount();
+    const blocking = await createAccount({ username: "blocking" });
+    const oldest = await createPost(owner, "old", {
+      contentHtml: "<p>Research &amp; <em>design</em></p>",
+    });
+    const newest = await createPost(owner, "new", {
+      contentHtml: "<p>research &#38; design</p>",
+    });
+    await createPost(owner, "markup", {
+      contentHtml: '<p title="research & design">Unrelated</p>',
+    });
+    await createPost(blocking.id, "blocked", {
+      contentHtml: "<p>Research &amp; design</p>",
+    });
+    await db
+      .insert(blocks)
+      .values({ accountId: blocking.id, blockedAccountId: owner });
+    const input = {
+      type: "posts",
+      query: "Research & design",
+      limit: 1,
+    } as const;
+    const first = await reads.search(owner, input);
+    expect(first).toMatchObject({
+      posts: [{ id: newest, text: "research & design" }],
+    });
+    expect(first.next_posts_cursor).toBeTruthy();
+    expect(
+      await reads.search(owner, { ...input, cursor: first.next_posts_cursor! }),
+    ).toMatchObject({
+      posts: [{ id: oldest, text: "Research & design" }],
+      next_posts_cursor: null,
+    });
+  });
+
+  it("resumes a bounded text scan even when the first page has no match", async () => {
+    const { id: owner } = await createAccount();
+    const match = await createPost(owner, "match", {
+      contentHtml: "<p>Old match</p>",
+    });
+    const newer = new Date(Date.now() + 1_000);
+    await db.insert(posts).values(
+      Array.from({ length: 129 }, (_, index) => ({
+        id: uuidv7(+newer + index),
+        iri: postUrl(`unrelated-${index}`),
+        accountId: owner,
+        type: "Note" as const,
+        visibility: "public" as const,
+        published: newer,
+        contentHtml: "<p>Unrelated text</p>",
+      })),
+    );
+    const input = { type: "posts", query: "Old match", limit: 1 } as const;
+    const first = await reads.search(owner, input);
+    expect(first).toMatchObject({ posts: [] });
+    expect(first.next_posts_cursor).toBeTruthy();
+    expect(
+      await reads.search(owner, { ...input, cursor: first.next_posts_cursor! }),
+    ).toMatchObject({ posts: [{ id: match }], next_posts_cursor: null });
+  });
+
   it("includes unlisted posts and applies block and suppression filters before pagination", async () => {
     const owner = await createAccount();
     const author = await createAccount({ username: "writer" });

@@ -116,7 +116,12 @@ them, and only from Hollo's stored data. Direct messages are not included in
 searches, account post lists, bookmarks, or timelines. Granting either extra
 permission can expose other people's messages to the client.
 
-`search` and `list_account_posts` read stored data. Set `include_pinned` on a
+`search` and `list_account_posts` read stored data. Post search matches the
+title and decoded text. A search page can have fewer matches than requested,
+or none, if it reaches the scan limit. A non-null `next_posts_cursor` means
+the client can continue searching older posts.
+
+Set `include_pinned` on a
 call to `list_account_posts` to include pins separately from the recent posts.
 Set `type` to `home` or `list` for `get_timeline`. A list requires exactly one
 of `list_id` or `list_name`. If more than one list has the requested name, the

@@ -231,7 +231,7 @@ export function registerMcpTools(server: McpServer, access: ToolAccess) {
 
   register(
     "search",
-    "Search locally stored posts or visible accounts within the granted permissions.",
+    "Search stored post text or visible accounts. If a post page has a cursor, continue with type: posts even if the page is empty.",
     "mcp:read",
     z.strictObject({
       ...page,
