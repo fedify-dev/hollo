@@ -72,6 +72,18 @@ export function prepareMcpRemoteAccount(
   actor: vocab.Actor,
   handle: string,
 ): PreparedAccount | null {
+  const projected = projectMcpRemoteAccount(local, actor, handle);
+  return projected != null &&
+    handle === `@${actor.preferredUsername}@${projected.instanceHost}`
+    ? projected
+    : null;
+}
+
+export function projectMcpRemoteAccount(
+  local: URL,
+  actor: vocab.Actor,
+  handle: string,
+): PreparedAccount | null {
   const id = actor.id;
   const inbox = actor.inboxId;
   if (
@@ -82,11 +94,7 @@ export function prepareMcpRemoteAccount(
     return null;
   }
   const username = actor.preferredUsername?.toString();
-  if (
-    username == null ||
-    username === "" ||
-    handle !== `@${username}@${id.hostname}`
-  ) {
+  if (username == null || username === "") {
     return null;
   }
   const name = actor.name?.toString().trim() || username;

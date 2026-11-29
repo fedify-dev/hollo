@@ -17,6 +17,7 @@ import {
   McpRemoteStoreConflict,
   prepareMcpRemoteAccount,
   prepareMcpRemotePost,
+  projectMcpRemoteAccount,
   saveMcpRemoteAccount,
   saveMcpRemotePost,
 } from "./mcp-remote-store";
@@ -167,7 +168,41 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
         }
       }
       const visible = await localReads.getAccount(context.owner, iri);
-      if (visible == null || (cached != null && cached.id !== visible.id))
+      if (
+        visible == null &&
+        prepared == null &&
+        cached == null &&
+        !URL.canParse(target)
+      ) {
+        const projected = projectMcpRemoteAccount(
+          context.local,
+          observed.actor,
+          observed.handle,
+        );
+        if (projected == null) return null;
+        const canonicalHandle = `@${observed.actor.preferredUsername}@${projected.instanceHost}`;
+        const existing = await db.query.accounts.findFirst({
+          columns: { id: true },
+          where: {
+            OR: [
+              { iri: { eq: iri } },
+              { handle: { in: [projected.handle, canonicalHandle] } },
+            ],
+          },
+        });
+        if (existing != null) return null;
+        const bio = await extractText(projected.bioHtml ?? null);
+        await checkMcpReadAccess(context);
+        return {
+          id: `iri:${iri}` as const,
+          iri,
+          handle: projected.handle,
+          name: projected.name,
+          url: projected.url ?? iri,
+          bio,
+        };
+      }
+      if (visible?.iri !== iri || (cached != null && cached.id !== visible.id))
         return null;
       if (prepared == null) {
         await checkMcpReadAccess(context);

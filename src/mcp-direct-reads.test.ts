@@ -13,7 +13,7 @@ import { createMcpLocalReads } from "./mcp-read";
 import { createMcpRemoteLoader, McpRemoteLoadError } from "./mcp-remote-loader";
 import { McpRemoteWriteUnauthorized } from "./mcp-remote-write";
 import { accounts, blocks, mcpPostObservations, polls, posts } from "./schema";
-import { uuidv7 } from "./uuid";
+import { isUuid, uuidv7 } from "./uuid";
 
 const local = new URL("https://hollo.test");
 const origin = "https://origin.example";
@@ -64,8 +64,8 @@ function fixture() {
       ? {}
       : { signal: AbortSignal.any([signal, fetchBudget]) }),
     documentLoader,
-    webFinger: vi.fn(async () => ({
-      subject: "acct:writer@origin.example",
+    webFinger: vi.fn(async (handle: string) => ({
+      subject: `acct:${handle.replace(/^@/, "")}`,
       links: [{ rel: "self", type: "application/activity+json", href: author }],
     })),
   }));
@@ -211,11 +211,35 @@ describe("MCP direct reads", () => {
       "@writer@origin.example",
     );
     expect(profile).not.toBeNull();
+    if (profile == null || !isUuid(profile.id))
+      throw new Error("Expected a stored account");
     await db
       .insert(blocks)
-      .values({ accountId: context1.owner, blockedAccountId: profile!.id });
+      .values({ accountId: context1.owner, blockedAccountId: profile.id });
     expect(await f.reads.getAccount(context1, author, true)).toBeNull();
     expect(await f.reads.getPost(context1, post)).toBeNull();
+  });
+
+  it("returns a verified delegated handle without inserting or bypassing a block", async () => {
+    const ctx = await context();
+    const f = fixture();
+    const delegated = "@writer@profile.example";
+    expect(await f.reads.getAccount(ctx, delegated)).toMatchObject({
+      id: `iri:${author}`,
+      iri: author,
+      handle: delegated,
+    });
+    expect(
+      await db.query.accounts.findFirst({ where: { iri: { eq: author } } }),
+    ).toBeUndefined();
+    const stored = await f.reads.getAccount(ctx, author);
+    if (stored == null || !isUuid(stored.id))
+      throw new Error("Expected a stored account");
+    await db.insert(blocks).values({
+      accountId: ctx.owner,
+      blockedAccountId: stored.id,
+    });
+    expect(await f.reads.getAccount(ctx, delegated)).toBeNull();
   });
 
   it("refreshes existing public polls without replacing stored poll data", async () => {
@@ -224,6 +248,8 @@ describe("MCP direct reads", () => {
     f.setPostFields({ type: "Question" });
     expect(await f.reads.getPost(ctx, post, true)).toBeNull();
     const account = await f.reads.getAccount(ctx, author);
+    if (account == null || !isUuid(account.id))
+      throw new Error("Expected a stored account");
     const pollId = uuidv7();
     const id = uuidv7();
     await db
@@ -232,7 +258,7 @@ describe("MCP direct reads", () => {
     await db.insert(posts).values({
       id,
       pollId,
-      accountId: account!.id,
+      accountId: account.id,
       iri: post,
       type: "Question",
       visibility: "public",

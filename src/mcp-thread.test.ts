@@ -10,7 +10,7 @@ import { recordMcpPostObservation } from "./mcp-post-observations";
 import { createMcpRemoteLoader, McpRemoteLoadError } from "./mcp-remote-loader";
 import { createMcpThreadReads } from "./mcp-thread";
 import { blocks, mcpPostObservations, mutes, posts } from "./schema";
-import { uuidv7 } from "./uuid";
+import { isUuid, uuidv7 } from "./uuid";
 
 const origin = "https://origin.example";
 const uri = (name: string) => `${origin}/${name}`;
@@ -630,6 +630,7 @@ describe("MCP thread backfill", () => {
         }),
       );
       const account = (await f.direct.getAccount(ctx, actorIri))!;
+      if (!isUuid(account.id)) throw new Error("Expected a stored account");
       if (name === "muted") {
         await db.insert(mutes).values({
           id: crypto.randomUUID(),

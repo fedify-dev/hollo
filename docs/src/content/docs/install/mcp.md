@@ -128,7 +128,9 @@ Remote reads and privacy
 
 `get_account` and `get_post` may contact the remote server for a missing item
 or when `refresh` is requested. These lookups can save public accounts and
-public or unlisted posts to Hollo. Protected posts are read locally even
+public or unlisted posts to Hollo. A verified account resolved through a
+delegated WebFinger handle may be returned without being saved to Hollo.
+Protected posts are read locally even
 when `refresh` is requested. If a post refresh confirms a temporary failure,
 Hollo can return the stored copy with `stale: true`. It does not return the
 stored copy when the remote server confirms the post is no longer public or
