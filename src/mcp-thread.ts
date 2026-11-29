@@ -482,19 +482,16 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
         continue;
       }
       const pages = new Set<string>();
-      while (next != null && !pages.has(next.href)) {
+      while (next != null) {
         if (
+          pages.has(next.href) ||
           next.origin !== parent.origin ||
           mcpRemoteUrl(next.href, context.local) == null
         ) {
           reasons.add("remote_unavailable");
           break;
         }
-        if (
-          remainingPages <= 0 ||
-          remainingPosts <= 0 ||
-          loader.signal.aborted
-        ) {
+        if (remainingPages <= 0 || loader.signal.aborted) {
           reasons.add("limit");
           break;
         }
@@ -524,7 +521,10 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
         }
         for (const entry of collection.itemIds) {
           if (seen.has(entry.href)) continue;
-          if (remainingPosts <= 0 || loader.signal.aborted) {
+          if (
+            !attempted.has(entry.href) &&
+            (remainingPosts <= 0 || loader.signal.aborted)
+          ) {
             reasons.add("limit");
             break;
           }
@@ -618,7 +618,10 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
       if (parent == null || !connected.has(parent)) continue;
       const verified = await itemFor(node);
       const item = verified == null ? null : (items.get(node.iri) ?? verified);
-      if (item == null) continue;
+      if (item == null) {
+        excluded.add(node.iri);
+        continue;
+      }
       if (!items.has(node.iri)) addedReplies.push(item);
       items.set(node.iri, item);
       connected.add(node.iri);
@@ -656,6 +659,12 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
       if (chainSeen.has(iri) || excluded.has(iri)) continue;
       const item = relations(iri);
       if (item.reply_to == null) continue;
+      const verified = attempted.get(iri);
+      if (
+        verified != null &&
+        verified.replyTargetId?.href !== byId.get(item.reply_to)
+      )
+        continue;
       const siblings = children.get(item.reply_to) ?? [];
       siblings.push(item);
       children.set(item.reply_to, siblings);

@@ -451,6 +451,50 @@ describe("MCP thread backfill", () => {
     expect(f.documentLoader.mock.calls.flat()).not.toContain(page(9));
   });
 
+  it("reports a cyclic reply collection as incomplete", async () => {
+    const f = fixture();
+    const ctx = await context();
+    const page = `${root}/replies`;
+    f.documents.set(root, note(root, { replies: page }));
+    f.documents.set(page, { id: page, type: "CollectionPage", next: page });
+    expect(await f.getThread(ctx, root, true)).toMatchObject({
+      backfill: { status: "partial", reasons: ["remote_unavailable"] },
+    });
+  });
+
+  it("does not flag the post limit for an already attempted reply", async () => {
+    const f = fixture();
+    const ctx = await context();
+    const page = `${root}/replies`;
+    const entries = Array.from({ length: 12 }, (_, i) =>
+      uri(`posts/other-${i}`),
+    );
+    for (const id of entries) f.documents.set(id, note(id));
+    f.documents.set(root, note(root, { replies: page }));
+    f.documents.set(page, {
+      id: page,
+      type: "Collection",
+      items: [...entries, entries[0]],
+    });
+    expect(await f.getThread(ctx, root, true)).toMatchObject({
+      backfill: { status: "finished", reasons: [] },
+    });
+  });
+
+  it("omits cached reply edges contradicted by the canonical reply", async () => {
+    const f = fixture();
+    const ctx = await context();
+    const child = uri("posts/child");
+    const page = `${root}/replies`;
+    f.documents.set(child, note(child, { inReplyTo: root }));
+    await f.direct.getPost(ctx, root);
+    await f.direct.getPost(ctx, child);
+    f.documents.set(root, note(root, { replies: page }));
+    f.documents.set(page, { id: page, type: "Collection", items: [child] });
+    f.documents.set(child, note(child, { inReplyTo: uri("posts/other") }));
+    expect(await f.getThread(ctx, root, true)).toMatchObject({ replies: [] });
+  });
+
   it("returns only the connected chain when the remote root has a different parent", async () => {
     const ctx = await context();
     const f = fixture();
