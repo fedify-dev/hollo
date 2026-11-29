@@ -1,5 +1,5 @@
 import * as vocab from "@fedify/vocab";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import type { Transaction } from "./db";
 import { FEDIFY_ORIGIN } from "./env";
@@ -204,7 +204,8 @@ export async function saveMcpRemotePost(
               isMcpPostVisible(posts.iri),
             ),
           )
-          .limit(1);
+          .limit(1)
+          .for("share");
   const [inserted] = await tx
     .insert(posts)
     .values({
@@ -221,7 +222,7 @@ export async function saveMcpRemotePost(
     .onConflictDoNothing({ target: posts.iri })
     .returning({ id: posts.id });
   if (inserted != null) return inserted;
-  // An existing post is not mutated or re-attributed by an MCP lookup.
+  // Only repair a missing edge on a matching remote object.
   const [existing] = await tx
     .select({ id: posts.id })
     .from(posts)
@@ -236,5 +237,29 @@ export async function saveMcpRemotePost(
     )
     .limit(1);
   if (existing == null) throw new McpRemoteStoreConflict();
+  if (parent != null) {
+    await tx
+      .update(posts)
+      .set({ replyTargetId: parent.id })
+      .where(
+        and(
+          eq(posts.id, existing.id),
+          eq(posts.accountId, account.id),
+          eq(posts.visibility, prepared.post.visibility),
+          eq(posts.type, prepared.post.type),
+          isNull(posts.sharingId),
+          isNull(posts.replyTargetId),
+          sql`NOT EXISTS (
+          WITH RECURSIVE ancestors(id, parent_id) AS (
+            SELECT id, reply_target_id FROM posts WHERE id = ${parent.id}
+            UNION
+            SELECT p.id, p.reply_target_id FROM posts p
+            JOIN ancestors a ON p.id = a.parent_id
+          )
+          SELECT 1 FROM ancestors WHERE id = ${existing.id}
+        )`,
+        ),
+      );
+  }
   return existing;
 }

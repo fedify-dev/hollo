@@ -327,6 +327,28 @@ describe("MCP thread backfill", () => {
     expect(await db.select().from(posts)).toEqual([]);
   });
 
+  it("repairs a stored reply after a temporarily unavailable parent is found", async () => {
+    const f = fixture();
+    const ctx = await context();
+    const parent = uri("posts/late-parent");
+    f.documents.set(root, note(root, { inReplyTo: parent }));
+    const first = await f.getThread(ctx, root, true);
+    expect(first).toMatchObject({
+      post: { stored: true, reply_to: null },
+      ancestors: [],
+      backfill: { status: "partial", reasons: ["remote_unavailable"] },
+    });
+    f.documents.set(parent, note(parent));
+    expect(await f.getThread(ctx, root, true)).toMatchObject({
+      post: { id: first!.post.id, stored: true },
+      ancestors: [{ iri: parent, stored: true }],
+    });
+    expect(await f.getThread(ctx, root)).toMatchObject({
+      post: { id: first!.post.id },
+      ancestors: [{ iri: parent }],
+    });
+  });
+
   it("does not resolve ambiguous display aliases during collected-only canonical reads", async () => {
     const ctx = await context();
     const f = fixture();

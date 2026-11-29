@@ -32,7 +32,12 @@ const limitPages = 8;
 const limitDepth = 4;
 type Reason = "limit" | "remote_unavailable" | "storage_failed";
 type Prepared = NonNullable<ReturnType<typeof prepareMcpRemotePost>>;
-type RemoteNode = { iri: string; prepared: Prepared; saved: boolean };
+type RemoteNode = {
+  iri: string;
+  prepared: Prepared;
+  saved: boolean;
+  repairLink: boolean;
+};
 
 export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
   const reads = createMcpLocalReads(isMcpPostVisible);
@@ -268,7 +273,7 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
     async function eligibility(prepared: Prepared) {
       const iri = prepared.post.iri;
       const stored = await db.query.posts.findFirst({
-        columns: { id: true, type: true },
+        columns: { id: true, type: true, replyTargetId: true },
         where: { iri: { eq: iri } },
         with: { account: { columns: { iri: true } } },
       });
@@ -287,7 +292,11 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
           excluded.add(iri);
           return false;
         }
-        return current;
+        return {
+          post: current,
+          repairLink:
+            stored.replyTargetId == null && prepared.parentIri != null,
+        };
       }
       const observation = await db.query.mcpPostObservations.findFirst({
         columns: { suppressed: true },
@@ -368,12 +377,17 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
       }
       const current = await eligibility(prepared);
       if (current === false) return null;
-      return { iri: id.href, prepared, saved: current != null };
+      return {
+        iri: id.href,
+        prepared,
+        saved: current != null,
+        repairLink: current?.repairLink ?? false,
+      };
     }
 
     const preparedNodes = new Map<string, RemoteNode>();
     async function save(node: RemoteNode) {
-      if (node.saved) return true;
+      if (node.saved && !node.repairLink) return true;
       await checkMcpReadAccess(context);
       const parent =
         node.prepared.parentIri == null
@@ -547,7 +561,8 @@ export function createMcpThreadReads(makeLoader = createMcpRemoteLoader) {
       if (excluded.has(node.iri)) return null;
       const current = await eligibility(node.prepared);
       if (current === false || (current == null && node.saved)) return null;
-      if (current != null) return { ...current, reply_to: null, stored: true };
+      if (current != null)
+        return { ...current.post, reply_to: null, stored: true };
       const { post, account } = node.prepared;
       return {
         id: `iri:${post.iri}`,
