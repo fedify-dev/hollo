@@ -89,10 +89,16 @@ describe("MCP client metadata", () => {
   });
 
   it("rejects responses outside the metadata transport contract", async () => {
+    const json = JSON.stringify(metadata);
+    const type = { "content-type": "application/json" };
+    const pad = (size: number) =>
+      json + " ".repeat(size - Buffer.byteLength(json));
+    respond(200, type, pad(32_768));
+    expect(await loadMcpClientMetadata(clientId, signal)).not.toBeNull();
     for (const [status, headers, body] of [
-      [302, { location: "https://other.example/metadata.json" }, ""],
-      [200, { "content-type": "text/html" }, "<p>Not metadata</p>"],
-      [200, { "content-type": "application/json" }, " ".repeat(32_769)],
+      [302, { ...type, location: "https://other.example/metadata.json" }, json],
+      [200, { "content-type": "text/html" }, json],
+      [200, type, pad(32_769)],
     ] as const) {
       vi.mocked(get).mockClear();
       respond(status, headers, body);
@@ -112,6 +118,7 @@ describe("MCP client metadata", () => {
       { client_id: "https://other.example/metadata.json" },
       { redirect_uris: ["not a URL"] },
       { token_endpoint_auth_method: "client_secret_basic" },
+      { token_endpoint_auth_methods_supported: ["private_key_jwt"] },
       { grant_types: ["client_credentials"] },
     ]) {
       expect(
@@ -120,6 +127,21 @@ describe("MCP client metadata", () => {
           ...change,
         })),
       ).toBeNull();
+    }
+  });
+
+  it("accepts metadata with no authentication method or with explicit public support", async () => {
+    const { token_endpoint_auth_method: _, ...document } = metadata;
+    for (const options of [
+      {},
+      { token_endpoint_auth_methods_supported: ["none"] },
+    ]) {
+      expect(
+        await loadMcpClientMetadata(clientId, signal, async () => ({
+          ...document,
+          ...options,
+        })),
+      ).not.toBeNull();
     }
   });
 

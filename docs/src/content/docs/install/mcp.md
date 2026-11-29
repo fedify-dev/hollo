@@ -24,8 +24,9 @@ Authorize your client
 
 Hollo accepts public OAuth clients, which do not use a client secret. If your
 client supplies a [Client ID Metadata Document] over public HTTPS, it must
-declare `client_id` (exactly the document URL), `client_name`, `redirect_uris`,
-and `token_endpoint_auth_method: "none"`. Use a document path on a public HTTPS
+declare `client_id` (exactly the document URL), `client_name`, and
+`redirect_uris`. If you declare an authentication method, it must support
+`none`. Use a document path on a public HTTPS
 hostname at the default port. Hollo accepts up to 32 KiB of uncompressed
 `application/json` and does not follow redirects. If you include `grant_types`
 or `response_types`, they must list `authorization_code` or `code`,
