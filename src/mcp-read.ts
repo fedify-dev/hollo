@@ -237,6 +237,21 @@ export function createMcpLocalReads(
   }
 
   async function findAccount(owner: Uuid, identifier: string) {
+    return (
+      (await findAccountExact(owner, identifier)) ??
+      (await lookupNormalizedAuthority(
+        identifier,
+        async () =>
+          (await db.query.accounts.findFirst({
+            columns: { id: true },
+            where: { iri: { eq: identifier } },
+          })) != null,
+        (url) => findAccountExact(owner, url),
+      ))
+    );
+  }
+
+  async function findAccountExact(owner: Uuid, identifier: string) {
     const handle = identifier.startsWith("@") ? identifier : `@${identifier}`;
     const canonical = alias(accounts, "mcp_canonical_account");
     const byUrl = URL.canParse(identifier);
@@ -271,6 +286,38 @@ export function createMcpLocalReads(
   }
 
   async function findPost(owner: Uuid, url: string) {
+    return (
+      (await findPostExact(owner, url)) ??
+      (await lookupNormalizedAuthority(
+        url,
+        async () =>
+          (await db.query.posts.findFirst({
+            columns: { id: true },
+            where: { iri: { eq: url } },
+          })) != null,
+        (normalized) => findPostExact(owner, normalized),
+      ))
+    );
+  }
+
+  // Keep paths and query strings verbatim. Do not turn an invalid spelling
+  // or a URL with credentials into a different local identifier.
+  async function lookupNormalizedAuthority<T>(
+    input: string,
+    hasExactCanonical: () => Promise<boolean>,
+    lookup: (normalized: string) => Promise<T | null>,
+  ) {
+    const authority = /^https?:\/\/[^/?#\\\s]+(?=[/?#]|$)/i.exec(input)?.[0];
+    if (authority == null || !URL.canParse(authority)) return null;
+    const url = new URL(authority);
+    if (url.username !== "" || url.password !== "" || url.origin === authority)
+      return null;
+    return (await hasExactCanonical())
+      ? null
+      : await lookup(url.origin + input.slice(authority.length));
+  }
+
+  async function findPostExact(owner: Uuid, url: string) {
     const canonical = alias(posts, "mcp_canonical_post");
     const [post, other] = await postQuery()
       .where(

@@ -151,6 +151,9 @@ describe("Local MCP read services", () => {
     expect(
       await reads.getAccount(owner.id, "https://hollo.test/@first"),
     ).toMatchObject({ id: first.id });
+    expect(
+      await reads.getAccount(owner.id, "https://HOLLO.test:443/@first"),
+    ).toMatchObject({ id: first.id });
     expect(await reads.getAccount(owner.id, "second@hollo.test")).toMatchObject(
       { id: second.id },
     );
@@ -164,6 +167,9 @@ describe("Local MCP read services", () => {
     expect(await reads.getPost(owner.id, postUrl("first"))).toMatchObject({
       id: canonical,
     });
+    expect(
+      await reads.getPost(owner.id, "https://HOLLO.test:443/posts/first"),
+    ).toMatchObject({ id: canonical });
     const direct = await createPost(owner.id, "display");
     expect(await reads.getPost(owner.id, displayPost)).toMatchObject({
       id: direct,
@@ -173,6 +179,9 @@ describe("Local MCP read services", () => {
       .set({ visibility: "private" })
       .where(eq(posts.id, direct));
     expect(await reads.getPost(owner.id, displayPost)).toBeNull();
+    expect(
+      await reads.getPost(owner.id, "https://HOLLO.test:443/posts/display"),
+    ).toBeNull();
     const firstIri = "https://hollo.test/@first";
     await db
       .update(accounts)
@@ -182,6 +191,9 @@ describe("Local MCP read services", () => {
       .insert(blocks)
       .values({ accountId: owner.id, blockedAccountId: first.id });
     expect(await reads.getAccount(owner.id, firstIri)).toBeNull();
+    expect(
+      await reads.getAccount(owner.id, "https://HOLLO.test:443/@first"),
+    ).toBeNull();
   });
 
   it("requires separate scopes and checks the follower or recipient for protected posts", async () => {
