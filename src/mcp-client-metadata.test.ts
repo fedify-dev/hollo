@@ -118,6 +118,11 @@ describe("MCP client metadata", () => {
       { client_id: "https://other.example/metadata.json" },
       { redirect_uris: ["not a URL"] },
       { token_endpoint_auth_method: "client_secret_basic" },
+      { token_endpoint_auth_method: "private_key_jwt" },
+      {
+        token_endpoint_auth_method: "private_key_jwt",
+        token_endpoint_auth_methods_supported: ["private_key_jwt"],
+      },
       { token_endpoint_auth_methods_supported: ["private_key_jwt"] },
       { grant_types: ["client_credentials"] },
     ]) {
@@ -128,6 +133,28 @@ describe("MCP client metadata", () => {
         })),
       ).toBeNull();
     }
+  });
+
+  it("accepts a public client that advertises a different preferred method", async () => {
+    const chatGptClientId = "https://chatgpt.com/oauth/client.json";
+    const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
+    respond(
+      200,
+      { "content-type": "application/json; charset=utf-8" },
+      JSON.stringify({
+        client_id: chatGptClientId,
+        client_name: "ChatGPT",
+        redirect_uris: [redirectUri],
+        token_endpoint_auth_method: "private_key_jwt",
+        token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+      }),
+    );
+    expect(await loadMcpClientMetadata(chatGptClientId, signal)).toEqual({
+      name: "ChatGPT",
+      redirectUris: [redirectUri],
+    });
   });
 
   it("accepts metadata with no authentication method or with explicit public support", async () => {
