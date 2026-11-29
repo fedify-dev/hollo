@@ -269,6 +269,24 @@ describe("MCP direct reads", () => {
       post: { id, text: "Updated poll prompt" },
       stale: false,
     });
+    f.status(410);
+    expect(await f.reads.getPost(ctx, post, true)).toBeNull();
+    expect(await db.select().from(mcpPostObservations)).toMatchObject([
+      { iri: post, suppressed: true },
+    ]);
+    f.status(null);
+    f.setText("Restored poll prompt");
+    expect(await f.reads.getPost(ctx, post, true)).toMatchObject({
+      post: { id, text: "Restored poll prompt" },
+      stale: false,
+    });
+    expect(await f.reads.getPost(ctx, post)).toMatchObject({
+      post: { id, text: "Restored poll prompt" },
+      stale: false,
+    });
+    expect(await db.select().from(mcpPostObservations)).toMatchObject([
+      { iri: post, suppressed: false },
+    ]);
     expect(await db.select().from(posts)).toMatchObject([
       { id, pollId, type: "Question" },
     ]);

@@ -319,7 +319,9 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
         observed.object,
         author.actor,
         author.handle,
-        refresh && cached != null,
+        // Persistence checks the exact stored Question even when suppression
+        // hid it from the cached lookup. It never inserts a new Question.
+        refresh,
       );
       const published = prepared?.post.published;
       if (
