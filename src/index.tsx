@@ -9,8 +9,13 @@ import { HTTPException } from "hono/http-exception";
 
 import api from "./api";
 import { isRequestAbortError } from "./db-cancel";
+import { MCP_ENABLED, WEB_ORIGIN } from "./env";
 import fedi from "./federation";
 import image from "./image";
+import { mountMcp } from "./mcp";
+import { authenticateManualMcpToken } from "./mcp-credentials";
+import { createMcpOAuth } from "./mcp-oauth";
+import { authenticateMcpOAuthToken } from "./mcp-oauth-credentials";
 import oauth from "./oauth";
 import oauthMetadataEndpoint from "./oauth/endpoints/metadata";
 import pages from "./pages";
@@ -64,6 +69,16 @@ app.use("/oauth/revoke", CorsPolicy(["POST"]));
 app.use("/oauth/userinfo", CorsPolicy(["GET", "POST"]));
 
 app.route("/.well-known/oauth-authorization-server", oauthMetadataEndpoint);
+
+if (MCP_ENABLED) {
+  mountMcp(app, {
+    webOrigin: WEB_ORIGIN,
+    authenticate: async (request, resource, database) =>
+      (await authenticateManualMcpToken(request, resource, database)) ??
+      (await authenticateMcpOAuthToken(request, resource, database)),
+  });
+  app.route("/", createMcpOAuth(WEB_ORIGIN));
+}
 
 async function preventSharedCollectionCaching(c: Context, next: Next) {
   await next();

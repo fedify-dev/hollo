@@ -12,6 +12,7 @@ services:
       SECRET_KEY: "${SECRET_KEY}"
       LOG_LEVEL: "${LOG_LEVEL}"
       BEHIND_PROXY: "${BEHIND_PROXY}"
+      MCP: "${MCP:-false}"
       # REMOTE_REPLIES_SCRAPE_MAX_REQUESTS: "200"
       # GUKHANMUN: "ko,ko-*"
       # GUKHANMUN_DICTS: "loanwords,opendict:general,opendict:dialect,stdict"

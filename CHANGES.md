@@ -155,6 +155,17 @@ To be released.
     14 adds post-quantum ML-DSA passkey support on runtimes that provide the
     algorithms.  \[[GHSA-2g3p-m8c9-hhwh], [GHSA-j3h4-m3m2-7p7j]]
 
+ -  Added an opt-in Model Context Protocol (MCP) endpoint at `/mcp`.  Set
+    `MCP=true` to enable it and open **MCP** in the dashboard to issue or
+    revoke manual access tokens or preregister an OAuth client.  Clients that
+    publish a Client ID Metadata Document can connect without preregistration.
+    The tools can search public and unlisted posts and look up accounts and
+    threads.  Separate permissions grant access to bookmarks and timelines.
+    Optional permissions let clients read followers-only posts you can see
+    and open direct messages by URL.  The tools cannot post, follow, or take
+    other actions as you.
+    [[#707], [PR \#708]]
+
  -  Added `from:me` to search posts from the account you're signed in to.
     To search for posts by accounts with the username `me`, use `from:@me`.
     [[#702], [#703]]
@@ -199,6 +210,7 @@ To be released.
 [RFC 6749]: https://datatracker.ietf.org/doc/html/rfc6749#section-3.3
 [GHSA-2g3p-m8c9-hhwh]: https://github.com/MasterKale/SimpleWebAuthn/security/advisories/GHSA-2g3p-m8c9-hhwh
 [GHSA-j3h4-m3m2-7p7j]: https://github.com/MasterKale/SimpleWebAuthn/security/advisories/GHSA-j3h4-m3m2-7p7j
+[PR \#708]: https://github.com/fedify-dev/hollo/pull/708
 [#524]: https://github.com/fedify-dev/hollo/issues/524
 [#526]: https://github.com/fedify-dev/hollo/pull/526
 [#549]: https://github.com/fedify-dev/hollo/issues/549
@@ -227,6 +239,7 @@ To be released.
 [#680]: https://github.com/fedify-dev/hollo/pull/680
 [#702]: https://github.com/fedify-dev/hollo/issues/702
 [#703]: https://github.com/fedify-dev/hollo/pull/703
+[#707]: https://github.com/fedify-dev/hollo/issues/707
 
 
 Version 0.9.26

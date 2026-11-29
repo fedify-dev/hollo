@@ -113,6 +113,16 @@ export default defineConfig({
               slug: "install/env",
             },
             {
+              label: "Connect an MCP client",
+              translations: {
+                ko: "MCP 클라이언트 연결",
+                ja: "MCP クライアントの接続",
+                "zh-CN": "连接 MCP 客户端",
+                "zh-TW": "連線 MCP 用戶端",
+              },
+              slug: "install/mcp",
+            },
+            {
               label: "Separating worker nodes",
               translations: {
                 ko: "워커 노드 분리",
