@@ -177,6 +177,10 @@ To be released.
     explicitly edited.  Remote software may simplify the resulting HTML.
     [[#679], [#680]]
 
+ -  Administrators can now change their login password on the dashboard's
+    *Auth* page. Existing sign-ins and authorized apps stay active.
+    [[#709], [#710]]
+
  -  Changed the HTTP server to avoid buffering entire uploads and incoming
     activities before handling them behind a reverse proxy.  Shutdown now waits
     for active HTTP requests alongside background workers within the existing
@@ -240,6 +244,8 @@ To be released.
 [#702]: https://github.com/fedify-dev/hollo/issues/702
 [#703]: https://github.com/fedify-dev/hollo/pull/703
 [#707]: https://github.com/fedify-dev/hollo/issues/707
+[#709]: https://github.com/fedify-dev/hollo/issues/709
+[#710]: https://github.com/fedify-dev/hollo/pull/710
 
 
 Version 0.9.26
