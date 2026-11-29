@@ -11,7 +11,7 @@ import {
   issueManualMcpToken,
   revokeManualMcpToken,
 } from "./mcp-credentials";
-import { bookmarks, type McpScope, posts } from "./schema";
+import { bookmarks, lists, type McpScope, posts } from "./schema";
 import { uuidv7 } from "./uuid";
 
 const origin = "https://hollo.test";
@@ -120,6 +120,26 @@ async function seed(scopes: McpScope[]) {
 
 describe("MCP read-only tools", () => {
   beforeEach(cleanDatabase);
+
+  it("looks up long titles accepted by list creation", async () => {
+    const { owner, token } = await seed(["mcp:timelines"]);
+    const title = "x".repeat(2049);
+    const id = uuidv7();
+    await db.insert(lists).values({ id, title, accountOwnerId: owner.id });
+    const response = await request(
+      appFor(),
+      token.secret,
+      "2026-07-28",
+      "tools/call",
+      {
+        name: "get_timeline",
+        arguments: { type: "list", list_name: title },
+      },
+    );
+    expect(
+      (await responseBody(response)).result.structuredContent,
+    ).toMatchObject({ posts: [] });
+  });
 
   it.each(["2026-07-28", "2025-11-25"] as const)(
     "lists the seven tools and runs public reads on %s",

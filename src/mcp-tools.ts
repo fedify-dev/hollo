@@ -98,7 +98,11 @@ const timelineInput = z
   .union([
     z.strictObject({ ...page, type: z.literal("home") }),
     z.strictObject({ ...page, type: z.literal("list"), list_id: z.uuid() }),
-    z.strictObject({ ...page, type: z.literal("list"), list_name: text }),
+    z.strictObject({
+      ...page,
+      type: z.literal("list"),
+      list_name: z.string().trim().min(1),
+    }),
   ])
   .meta({ type: "object" });
 const timelineOutput = z
