@@ -52,7 +52,7 @@ const clientSchema = z.object({
   client_id: z.string().max(2048),
   client_name: z.string().trim().min(1).max(128),
   redirect_uris: z.array(mcpRedirectUri).min(1).max(16),
-  token_endpoint_auth_method: z.literal("none").optional(),
+  token_endpoint_auth_method: z.string().optional(),
   token_endpoint_auth_methods_supported: z.array(z.string()).optional(),
   grant_types: z.array(z.string()).optional(),
   response_types: z.array(z.string()).optional(),
@@ -70,9 +70,13 @@ export async function loadMcpClientMetadata(
     const document = clientSchema.safeParse(await loadDocument(url, signal));
     if (!document.success) return null;
     const value = document.data;
+    // The supported methods list takes precedence over the legacy preference.
+    const authMethods = value.token_endpoint_auth_methods_supported ?? [
+      value.token_endpoint_auth_method ?? "none",
+    ];
     if (
       value.client_id !== clientId ||
-      value.token_endpoint_auth_methods_supported?.includes("none") === false ||
+      !authMethods.includes("none") ||
       value.grant_types?.includes("authorization_code") === false ||
       value.response_types?.includes("code") === false
     ) {
