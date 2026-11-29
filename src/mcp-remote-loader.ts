@@ -181,7 +181,15 @@ export function createMcpRemoteLoader(
     }
   };
 
-  const documentLoader: DocumentLoader = async (value, options) => {
+  const loadAlternateChain = async (
+    value: string,
+    options: Parameters<DocumentLoader>[1],
+    seen: Set<string>,
+  ): ReturnType<DocumentLoader> => {
+    const key = parseDestination(value);
+    key.hash = "";
+    if (seen.has(key.href)) throw new McpRemoteLoadError("response");
+    seen.add(key.href);
     const response = await load(value, acceptActivityPub, options?.signal);
     try {
       return await getRemoteDocument(
@@ -191,7 +199,7 @@ export function createMcpRemoteLoader(
           if (new URL(alternate).origin !== new URL(value).origin) {
             throw new McpRemoteLoadError("destination");
           }
-          return await documentLoader(alternate, options);
+          return await loadAlternateChain(alternate, options, seen);
         },
         options,
       );
@@ -200,6 +208,8 @@ export function createMcpRemoteLoader(
       throw new McpRemoteLoadError("response");
     }
   };
+  const documentLoader: DocumentLoader = (value, options) =>
+    loadAlternateChain(value, options, new Set());
   const contextLoader: DocumentLoader = async (url, options) =>
     Object.hasOwn(preloadedContexts, url)
       ? { contextUrl: null, document: preloadedContexts[url], documentUrl: url }

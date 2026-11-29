@@ -115,6 +115,38 @@ describe("MCP remote document loader", () => {
     expect(fetch).toHaveBeenCalledTimes(32);
   });
 
+  it("stops cycles within an alternate chain without affecting later lookups", async () => {
+    const alternate = "https://origin.example/alternate";
+    respond(
+      200,
+      {
+        "content-type": "text/html",
+        link:
+          "<" +
+          alternate +
+          '>; rel="alternate"; type="application/activity+json"',
+      },
+      "",
+    );
+    respond(
+      200,
+      {
+        "content-type": "text/html",
+        link:
+          "<" + post + '>; rel="alternate"; type="application/activity+json"',
+      },
+      "",
+    );
+    const loader = createMcpRemoteLoader(signal);
+    await expect(loader.documentLoader(post)).rejects.toMatchObject({
+      reason: "response",
+    });
+    respond(200, { "content-type": "application/activity+json" }, activity);
+    expect(await loader.documentLoader(post)).toMatchObject({
+      documentUrl: post,
+    });
+  });
+
   it("uses local contexts and refuses unsupported destinations before requesting", async () => {
     const fetch = vi.fn(async () =>
       loaded(activity, "application/activity+json"),
