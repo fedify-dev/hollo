@@ -33,13 +33,16 @@ const scopeSchema = z
   .transform((value) => [...new Set(value.split(" "))])
   .pipe(z.array(z.enum(mcpScopeEnum.enumValues)).min(1));
 
+const authorizationTargetSchema = z.object({
+  client_id: z.string().min(1).max(2048),
+  redirect_uri: mcpRedirectUri.optional(),
+  state: z.string().max(1024).optional(),
+});
+
 const authorizationSchema = z.object({
   response_type: z.literal("code"),
-  client_id: z.string().min(1).max(2048),
-  redirect_uri: mcpRedirectUri,
   resource: z.url().max(2048),
   scope: scopeSchema,
-  state: z.string().max(1024).optional(),
   code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   code_challenge_method: z.literal("S256"),
 });
@@ -47,7 +50,7 @@ const authorizationSchema = z.object({
 const tokenSchema = z.object({
   grant_type: z.literal("authorization_code"),
   client_id: z.string().min(1).max(2048),
-  redirect_uri: mcpRedirectUri,
+  redirect_uri: mcpRedirectUri.optional(),
   resource: z.url().max(2048),
   code: z.string().max(128),
   code_verifier: z.string().max(128),
@@ -72,7 +75,7 @@ const parameterize = (url: URL) =>
 // authorization time. Apply the same rule to the literal localhost hostname
 // for clients such as Claude Code. Compare the rest of the URI verbatim.
 const loopbackAuthority =
-  /^(http:\/\/(?:127\.0\.0\.1|\[::1\]|localhost))(?::[0-9]+)?(?=[/?]|$)/;
+  /^(http:\/\/(?:127\.0\.0\.1|\[::1\]|localhost))(?::[0-9]+)?(?=[/?]|$)/i;
 
 function matchesRegisteredRedirect(requested: string, registered: string) {
   return (
@@ -102,23 +105,66 @@ export function createMcpOAuth(
   };
 
   const checkAuthorization = async (url: URL, signal: AbortSignal) => {
-    const result = authorizationSchema.safeParse(parameterize(url));
-    if (!result.success || result.data.resource !== resource(url.href).href) {
-      return null;
-    }
-    const scopeError = mcpScopeDependencyError(result.data.scope);
-    if (scopeError != null) return { scopeError };
-    const client = await loadClient(result.data.client_id, signal);
+    const params = parameterize(url);
+    const target = authorizationTargetSchema.safeParse(params);
+    if (!target.success) return null;
+    const client = await loadClient(target.data.client_id, signal);
+    if (client == null) return null;
+    const redirect = mcpRedirectUri.safeParse(
+      target.data.redirect_uri ??
+        (client.redirectUris.length === 1 ? client.redirectUris[0] : undefined),
+    );
     if (
-      client == null ||
+      !redirect.success ||
       !client.redirectUris.some((registered) =>
-        matchesRegisteredRedirect(result.data.redirect_uri, registered),
+        matchesRegisteredRedirect(redirect.data, registered),
       )
     ) {
       return null;
     }
-    return { data: result.data, client };
+    const data = { ...target.data, redirect_uri: redirect.data };
+    if (params.resource !== resource(url.href).href) {
+      return { data, error: { error: "invalid_target" } } as const;
+    }
+    const scopes = scopeSchema.safeParse(params.scope);
+    const description = scopes.success
+      ? mcpScopeDependencyError(scopes.data)
+      : "Request at least one supported MCP tool permission.";
+    if (description != null) {
+      return {
+        data,
+        error: { error: "invalid_scope", error_description: description },
+      } as const;
+    }
+    const result = authorizationSchema.safeParse(params);
+    if (!result.success)
+      return { data, error: { error: "invalid_request" } } as const;
+    return { data: { ...data, ...result.data }, client };
   };
+
+  function callbackUrl(
+    requestUrl: string,
+    data: { redirect_uri: string; state?: string },
+    response: { code: string } | { error: string; error_description?: string },
+  ) {
+    const redirect = new URL(data.redirect_uri);
+    const params = new URLSearchParams({
+      iss: new URL(mcpIssuerPath, origin(requestUrl)).href,
+    });
+    if ("code" in response) {
+      params.set("code", response.code);
+    } else {
+      params.set("error", response.error);
+      if (response.error_description != null) {
+        params.set("error_description", response.error_description);
+      }
+    }
+    if (data.state != null) params.set("state", data.state);
+    redirect.search = redirect.search
+      ? `${redirect.search}&${params}`
+      : `?${params}`;
+    return redirect.href;
+  }
 
   app.get(mcpIssuerMetadataPath, (c) => {
     const issuer = new URL(mcpIssuerPath, origin(c.req.url));
@@ -134,6 +180,7 @@ export function createMcpOAuth(
       revocation_endpoint_auth_methods_supported: ["none"],
       code_challenge_methods_supported: ["S256"],
       client_id_metadata_document_supported: true,
+      authorization_response_iss_parameter_supported: true,
     });
   });
 
@@ -150,10 +197,10 @@ export function createMcpOAuth(
     const request = new URL(c.req.url);
     const authorization = await checkAuthorization(request, c.req.raw.signal);
     if (authorization == null) return c.json({ error: "invalid_request" }, 400);
-    if (authorization.scopeError != null) {
-      return c.json(
-        { error: "invalid_scope", error_description: authorization.scopeError },
-        400,
+    if (authorization.error != null) {
+      return c.redirect(
+        callbackUrl(c.req.url, authorization.data, authorization.error),
+        303,
       );
     }
     const { data, client } = authorization;
@@ -261,25 +308,19 @@ export function createMcpOAuth(
       c.req.raw.signal,
     );
     if (authorization == null) return c.json({ error: "invalid_request" }, 400);
-    if (authorization.scopeError != null) {
-      return c.json(
-        { error: "invalid_scope", error_description: authorization.scopeError },
-        400,
+    if (authorization.error != null) {
+      return c.redirect(
+        callbackUrl(c.req.url, authorization.data, authorization.error),
+        303,
       );
     }
     const form = await c.req.parseBody({ all: true });
     const { data } = authorization;
-    const redirect = new URL(data.redirect_uri);
-    redirect.searchParams.delete("state");
-    redirect.searchParams.delete("code");
-    redirect.searchParams.delete("error");
-    redirect.searchParams.set(
-      "iss",
-      new URL(mcpIssuerPath, origin(c.req.url)).href,
-    );
-    if (data.state != null) redirect.searchParams.set("state", data.state);
     if (form.decision === "deny") {
-      redirect.searchParams.set("error", "access_denied");
+      return c.redirect(
+        callbackUrl(c.req.url, data, { error: "access_denied" }),
+        303,
+      );
     } else if (form.decision === "allow") {
       const ownerId = uuid.safeParse(form.account);
       if (!ownerId.success) return c.json({ error: "invalid_request" }, 400);
@@ -299,11 +340,10 @@ export function createMcpOAuth(
         challenge: data.code_challenge,
         scopes,
       });
-      redirect.searchParams.set("code", code);
+      return c.redirect(callbackUrl(c.req.url, data, { code }), 303);
     } else {
       return c.json({ error: "invalid_request" }, 400);
     }
-    return c.redirect(redirect.href, 303);
   });
 
   app.post(`${mcpIssuerPath}/token`, async (c) => {

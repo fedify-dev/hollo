@@ -16,6 +16,9 @@ export const mcpRedirectUri = z
     const url = new URL(value);
     return (
       !value.includes("#") &&
+      !["code", "state", "iss", "error", "error_description", "error_uri"].some(
+        (key) => url.searchParams.has(key),
+      ) &&
       url.username === "" &&
       url.password === "" &&
       (url.protocol === "https:" ||

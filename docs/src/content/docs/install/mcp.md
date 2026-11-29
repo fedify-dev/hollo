@@ -36,9 +36,12 @@ dashboard, fill in **Client name** and one exact **Callback URL**, and copy
 the assigned client ID into the client's configuration. For both methods, the
 redirect URL must exactly match a URL registered in the metadata document or
 the dashboard, except that an HTTP callback to `127.0.0.1`, `[::1]`, or
-`localhost` may use a different port. The client must send the exact URL it
-used in the authorization request when exchanging the code for a token. Every
-registered redirect URL must use HTTPS, or HTTP with a loopback address.
+`localhost` may use a different port. A client with a single registered
+callback can omit the URL when requesting authorization. OAuth 2.1 clients
+can omit it when exchanging the code; if sent, it must match the authorized
+URL exactly, including the port. Registered redirect URLs must use HTTPS or
+HTTP with a loopback address, and must not use reserved OAuth response query
+parameters such as `code`, `state`, or `iss`.
 
 The MCP OAuth issuer is `/oauth/mcp`, separate from Hollo's Mastodon-compatible
 OAuth issuer. It supports the authorization code flow with `S256` PKCE.

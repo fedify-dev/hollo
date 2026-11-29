@@ -29,7 +29,7 @@ export async function exchangeMcpOAuthGrant(input: {
   code: string;
   verifier: string;
   clientId: string;
-  redirectUri: string;
+  redirectUri?: string;
   resource: string;
 }) {
   if (!codePattern.test(input.code) || !verifierPattern.test(input.verifier)) {
@@ -43,7 +43,9 @@ export async function exchangeMcpOAuthGrant(input: {
         and(
           eq(mcpOAuthGrants.hash, digest(input.code)),
           eq(mcpOAuthGrants.clientId, input.clientId),
-          eq(mcpOAuthGrants.redirectUri, input.redirectUri),
+          input.redirectUri == null
+            ? undefined
+            : eq(mcpOAuthGrants.redirectUri, input.redirectUri),
           eq(mcpOAuthGrants.resource, input.resource),
           eq(mcpOAuthGrants.challenge, digest(input.verifier, "base64url")),
           gt(mcpOAuthGrants.expires, sql`CURRENT_TIMESTAMP`),

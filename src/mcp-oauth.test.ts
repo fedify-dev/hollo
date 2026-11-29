@@ -16,7 +16,7 @@ import { mcpOAuthClients } from "./schema";
 const origin = "https://hollo.test";
 const issuer = `${origin}/oauth/mcp`;
 const resource = `${origin}/mcp`;
-const callback = "https://client.test/callback";
+const callback = "https://client.test/callback?client=one%20two";
 const verifier = "a".repeat(43);
 const challenge = createHash("sha256").update(verifier).digest("base64url");
 
@@ -34,12 +34,18 @@ mountMcp(app, { webOrigin: origin, authenticate: authenticateMcpOAuthToken });
 describe("MCP OAuth issuer", () => {
   beforeEach(cleanDatabase);
 
-  it.each(["127.0.0.1", "[::1]", "localhost"])(
+  it.each([
+    "http://127.0.0.1",
+    "http://[::1]",
+    "http://localhost",
+    "HTTP://localhost",
+  ])(
     "accepts a published loopback callback on an ephemeral port (%s)",
-    async (host) => {
+    async (authority) => {
       const clientId = "https://client.test/metadata.json";
-      const publishedCallback = `http://${host}/callback`;
-      const callback = `http://${host}:53268/callback`;
+      const publishedCallback = `${authority}/callback`;
+      const callback = `${authority}:53268/callback`;
+      const host = new URL(callback).hostname;
       const account = await createAccount();
       const secondAccount = await createAccount({ username: "second" });
       const issuerApp = createMcpOAuth(origin, async (id) =>
@@ -111,7 +117,9 @@ describe("MCP OAuth issuer", () => {
       expect(decision.status).toBe(303);
       expectNoFraming(decision);
       const redirect = new URL(decision.headers.get("Location")!);
-      expect(`${redirect.origin}${redirect.pathname}`).toBe(callback);
+      expect(`${redirect.origin}${redirect.pathname}`).toBe(
+        new URL(callback).href,
+      );
       for (const unregistered of [
         `${callback}/unregistered`,
         `${callback}?unregistered=true`,
@@ -195,6 +203,7 @@ describe("MCP OAuth issuer", () => {
       token_endpoint: `${issuer}/token`,
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
+      authorization_response_iss_parameter_supported: true,
     });
     const query = {
       client_id: clientId,
@@ -215,21 +224,44 @@ describe("MCP OAuth issuer", () => {
     expect(wrongCallback.status).toBe(400);
     expectNoFraming(wrongCallback);
     expect(wrongCallback.headers.get("Location")).toBeNull();
-    for (const override of [
-      { resource: `${origin}/api` },
-      { scope: "read" },
-      { code_challenge_method: "plain" },
-    ]) {
+    for (const [override, expected] of [
+      [{ resource: `${origin}/api` }, "invalid_target"],
+      [{ scope: "read" }, "invalid_scope"],
+      [{ code_challenge_method: "plain" }, "invalid_request"],
+    ] as const) {
       const invalid = await app.request(authorize({ ...query, ...override }), {
         headers,
       });
-      expect(invalid.status).toBe(400);
-      expect(invalid.headers.get("Location")).toBeNull();
+      expect(invalid.status).toBe(303);
+      const target = new URL(invalid.headers.get("Location")!);
+      expect(target.searchParams.get("error")).toBe(expected);
+      expect(target.searchParams.get("state")).toBe("client-state");
+      expect(target.searchParams.get("client")).toBe("one two");
     }
     const consent = await app.request(authorize(query), { headers });
     expect(consent.status).toBe(200);
     expectNoFraming(consent);
     expect(await consent.text()).toContain("client.test");
+    const withoutCallback = new URLSearchParams(query);
+    withoutCallback.delete("redirect_uri");
+    expect(
+      (
+        await app.request(`/oauth/mcp/authorize?${withoutCallback}`, {
+          headers,
+        })
+      ).status,
+    ).toBe(200);
+    const multiple = createMcpOAuth(origin, async () => ({
+      name: "Multiple callbacks",
+      redirectUris: [callback, "https://client.test/other"],
+    }));
+    withoutCallback.set("client_id", "https://client.test/metadata.json");
+    const ambiguous = await multiple.request(
+      `/oauth/mcp/authorize?${withoutCallback}`,
+      { headers },
+    );
+    expect(ambiguous.status).toBe(400);
+    expect(ambiguous.headers.get("Location")).toBeNull();
     for (const scope of [
       "mcp:direct",
       "mcp:followers",
@@ -238,8 +270,10 @@ describe("MCP OAuth issuer", () => {
       const invalid = await app.request(authorize({ ...query, scope }), {
         headers,
       });
-      expect(invalid.status).toBe(400);
-      expect(await invalid.json()).toMatchObject({ error: "invalid_scope" });
+      expect(invalid.status).toBe(303);
+      expect(
+        new URL(invalid.headers.get("Location")!).searchParams.get("error"),
+      ).toBe("invalid_scope");
     }
     expect(
       (
@@ -265,22 +299,27 @@ describe("MCP OAuth issuer", () => {
     const deny = await decision("deny");
     expectNoFraming(deny);
     const denied = new URL(deny.headers.get("Location")!);
+    expect(denied.href.startsWith(`${callback}&`)).toBe(true);
     expect(denied.searchParams.get("state")).toBe("client-state");
     expect(denied.searchParams.get("error")).toBe("access_denied");
     expect(denied.searchParams.has("code")).toBe(false);
     const allow = await decision("allow");
     const approved = new URL(allow.headers.get("Location")!);
+    expect(approved.href.startsWith(`${callback}&`)).toBe(true);
     expect(approved.searchParams.get("iss")).toBe(issuer);
     expect(approved.searchParams.get("state")).toBe("client-state");
     const code = approved.searchParams.get("code")!;
-    const tokenRequest = (additional: Record<string, string> = {}) =>
+    const tokenRequest = (
+      additional: Record<string, string> = {},
+      omitRedirect = false,
+    ) =>
       app.request("/oauth/mcp/token", {
         method: "POST",
         body: new URLSearchParams({
           grant_type: "authorization_code",
           code,
           client_id: clientId,
-          redirect_uri: callback,
+          ...(omitRedirect ? {} : { redirect_uri: callback }),
           resource,
           code_verifier: verifier,
           ...additional,
@@ -295,7 +334,12 @@ describe("MCP OAuth issuer", () => {
     const mismatch = await tokenRequest({ code_verifier: "b".repeat(43) });
     expect(mismatch.status).toBe(400);
     expect(await mismatch.json()).toEqual({ error: "invalid_grant" });
-    const token = await tokenRequest();
+    const omittedMismatch = await tokenRequest(
+      { code_verifier: "b".repeat(43) },
+      true,
+    );
+    expect(omittedMismatch.status).toBe(400);
+    const token = await tokenRequest({}, true);
     expect(token.status).toBe(200);
     expect(token.headers.get("Cache-Control")).toBe("no-store");
     const body = (await token.json()) as {
