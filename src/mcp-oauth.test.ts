@@ -88,11 +88,13 @@ describe("MCP OAuth issuer", () => {
       expect(accountInputs?.[1]).toContain(`value="${secondAccount.id}"`);
       expect(accountInputs?.[1]).not.toContain("checked");
       for (const scope of ["mcp:followers", "mcp:direct"]) {
-        const checkbox = markup
+        const inputs = markup
           .match(/<input\b[^>]*>/g)
-          ?.find((item) => item.includes(`value="${scope}"`));
-        expect(checkbox).toBeDefined();
-        expect(checkbox).not.toContain("checked");
+          ?.filter((item) => item.includes(`value="${scope}"`));
+        expect(inputs).toHaveLength(1);
+        expect(inputs?.[0]).toContain('type="checkbox"');
+        expect(inputs?.[0]).toContain('name="protected_scopes"');
+        expect(inputs?.[0]).not.toMatch(/\s(?:checked|disabled)(?:[=\s/>])/);
       }
       const decision = await issuerApp.request(
         `/oauth/mcp/authorize?${params}`,
@@ -228,6 +230,25 @@ describe("MCP OAuth issuer", () => {
     expect(consent.status).toBe(200);
     expectNoFraming(consent);
     expect(await consent.text()).toContain("client.test");
+    for (const scope of [
+      "mcp:direct",
+      "mcp:followers",
+      "mcp:bookmarks mcp:direct",
+    ]) {
+      const invalid = await app.request(authorize({ ...query, scope }), {
+        headers,
+      });
+      expect(invalid.status).toBe(400);
+      expect(await invalid.json()).toMatchObject({ error: "invalid_scope" });
+    }
+    expect(
+      (
+        await app.request(
+          authorize({ ...query, scope: "mcp:bookmarks mcp:followers" }),
+          { headers },
+        )
+      ).status,
+    ).toBe(200);
     const decision = (value: string, requestHeaders = headers) =>
       app.request(authorize(query), {
         method: "POST",

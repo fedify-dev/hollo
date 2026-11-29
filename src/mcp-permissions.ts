@@ -13,7 +13,16 @@ export const mcpProtectedScopes = ["mcp:followers", "mcp:direct"] as const;
 export function isMcpProtectedScope(
   scope: McpScope,
 ): scope is (typeof mcpProtectedScopes)[number] {
-  return scope === "mcp:followers" || scope === "mcp:direct";
+  return mcpProtectedScopes.some((candidate) => candidate === scope);
+}
+
+export function mcpScopeDependencyError(scopes: readonly McpScope[]) {
+  if (scopes.includes("mcp:direct") && !scopes.includes("mcp:read")) {
+    return "Direct Messages requires the search and lookup permission (mcp:read).";
+  }
+  if (scopes.every(isMcpProtectedScope)) {
+    return "Select at least one search, bookmarks, or timelines permission.";
+  }
 }
 
 export const mcpProtectedScopeWarning =

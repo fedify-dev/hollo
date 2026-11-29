@@ -4,6 +4,7 @@ import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { db, type DatabaseLike } from "./db";
+import { mcpScopeDependencyError } from "./mcp-permissions";
 import { mcpManualTokens, mcpScopeEnum } from "./schema";
 import { type Uuid, uuidv7 } from "./uuid";
 
@@ -16,7 +17,11 @@ const scopesSchema = z
   .array(z.enum(mcpScopeEnum.enumValues))
   .min(1)
   .max(mcpScopeEnum.enumValues.length)
-  .transform((scopes) => [...new Set(scopes)]);
+  .transform((scopes) => [...new Set(scopes)])
+  .superRefine((scopes, ctx) => {
+    const message = mcpScopeDependencyError(scopes);
+    if (message != null) ctx.addIssue({ code: "custom", message });
+  });
 
 export const manualMcpTokenInput = z.object({
   name: z.string().trim().min(1).max(128),

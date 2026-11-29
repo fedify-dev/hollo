@@ -140,6 +140,10 @@ settings.get("/", async (c) => {
             <fieldset class="space-y-2">
               <legend>Optional non-public access</legend>
               <p>{mcpProtectedScopeWarning}</p>
+              <p>
+                Select at least one search, bookmarks, or timelines permission.
+                Direct Messages also requires the search and lookup permission.
+              </p>
               {mcpProtectedScopes.map((scope) => (
                 <CheckboxField
                   id={`scope-${scope}`}
@@ -281,7 +285,8 @@ settings.post("/tokens", async (c) => {
         <h1 class="text-2xl font-semibold">Token not issued</h1>
         <p role="alert">
           Choose an account, enter a name, set a lifetime of 1–365 days, and
-          select at least one permission.
+          select at least one search, bookmarks, or timelines permission. Direct
+          Messages requires the search and lookup permission.
         </p>
         <a href={path}>Back to MCP settings</a>
       </DashboardLayout>,

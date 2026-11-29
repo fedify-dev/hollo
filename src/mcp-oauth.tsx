@@ -21,6 +21,7 @@ import {
 import {
   isMcpProtectedScope,
   mcpProtectedScopeWarning,
+  mcpScopeDependencyError,
   mcpScopeLabels,
 } from "./mcp-permissions";
 import { mcpOAuthClients, mcpScopeEnum } from "./schema";
@@ -105,6 +106,8 @@ export function createMcpOAuth(
     if (!result.success || result.data.resource !== resource(url.href).href) {
       return null;
     }
+    const scopeError = mcpScopeDependencyError(result.data.scope);
+    if (scopeError != null) return { scopeError };
     const client = await loadClient(result.data.client_id, signal);
     if (
       client == null ||
@@ -147,6 +150,12 @@ export function createMcpOAuth(
     const request = new URL(c.req.url);
     const authorization = await checkAuthorization(request, c.req.raw.signal);
     if (authorization == null) return c.json({ error: "invalid_request" }, 400);
+    if (authorization.scopeError != null) {
+      return c.json(
+        { error: "invalid_scope", error_description: authorization.scopeError },
+        400,
+      );
+    }
     const { data, client } = authorization;
     const protectedScopes = data.scope.filter(isMcpProtectedScope);
     const owners = await db.query.accountOwners.findMany({
@@ -252,6 +261,12 @@ export function createMcpOAuth(
       c.req.raw.signal,
     );
     if (authorization == null) return c.json({ error: "invalid_request" }, 400);
+    if (authorization.scopeError != null) {
+      return c.json(
+        { error: "invalid_scope", error_description: authorization.scopeError },
+        400,
+      );
+    }
     const form = await c.req.parseBody({ all: true });
     const { data } = authorization;
     const redirect = new URL(data.redirect_uri);
@@ -276,10 +291,6 @@ export function createMcpOAuth(
       const scopes = data.scope.filter(
         (scope) => !isMcpProtectedScope(scope) || selected.includes(scope),
       );
-      if (scopes.length === 0) {
-        redirect.searchParams.set("error", "access_denied");
-        return c.redirect(redirect.href, 303);
-      }
       const code = await issueMcpOAuthGrant({
         accountOwnerId: owner.id,
         clientId: data.client_id,

@@ -13,6 +13,7 @@ import {
   authenticateManualMcpToken,
   issueManualMcpToken,
   listManualMcpTokens,
+  manualMcpTokenInput,
   revokeManualMcpToken,
 } from "./mcp-credentials";
 import { tokenRequired } from "./oauth/middleware";
@@ -30,6 +31,15 @@ const authenticate = (secret: string) =>
 
 describe("Manual MCP credentials", () => {
   beforeEach(cleanDatabase);
+
+  it("requires tool permissions compatible with protected scopes", () => {
+    const parse = (scopes: string[]) =>
+      manualMcpTokenInput.safeParse({ name: "Test", lifetimeDays: 1, scopes });
+    expect(parse(["mcp:followers"]).success).toBe(false);
+    expect(parse(["mcp:bookmarks", "mcp:direct"]).success).toBe(false);
+    expect(parse(["mcp:bookmarks", "mcp:followers"]).success).toBe(true);
+    expect(parse(["mcp:read", "mcp:direct"]).success).toBe(true);
+  });
 
   it("binds the token to its owner and exact scopes, without storing its secret", async () => {
     const { id: ownerId } = await createAccount();
