@@ -298,11 +298,7 @@ export function createMcpDirectReads(makeLoader = createMcpRemoteLoader) {
         stored = await writePreparedMcpRemote(
           loader.signal,
           context.authorize,
-          async (tx) => {
-            const row = await saveMcpRemotePost(tx, prepared);
-            await recordMcpPostObservation(iri, startedAt, false, tx);
-            return row;
-          },
+          (tx) => saveMcpRemotePost(tx, prepared, startedAt),
         );
       } catch (error) {
         if (!(error instanceof McpRemoteStoreConflict)) throw error;

@@ -8,6 +8,8 @@ import {
   createMcpDirectReads,
   suppressStoredMcpPost,
 } from "./mcp-direct-reads";
+import { isMcpPostVisible } from "./mcp-post-observations";
+import { createMcpLocalReads } from "./mcp-read";
 import { createMcpRemoteLoader, McpRemoteLoadError } from "./mcp-remote-loader";
 import { McpRemoteWriteUnauthorized } from "./mcp-remote-write";
 import { accounts, blocks, mcpPostObservations, posts } from "./schema";
@@ -188,6 +190,17 @@ describe("MCP direct reads", () => {
     expect(await db.select().from(mcpPostObservations)).toMatchObject([
       { iri: post, suppressed: false },
     ]);
+    expect(await f.reads.getPost(context1, post)).toMatchObject({
+      post: { id: original?.post.id, text: "Newly public again" },
+      stale: false,
+    });
+    const localReads = createMcpLocalReads(isMcpPostVisible);
+    expect(
+      await localReads.search(context1.owner, {
+        query: "First version",
+        type: "posts",
+      }),
+    ).toMatchObject({ posts: [] });
   });
 
   it("does not expose a resolved post or account excluded by local blocking", async () => {

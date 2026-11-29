@@ -48,7 +48,7 @@ export async function recordMcpPostObservation(
   } else {
     // A successful observation is recorded only for objects with a denial
     // history. An older lookup cannot clear a newer denial.
-    await database
+    const [restored] = await database
       .update(mcpPostObservations)
       .set({ startedAt, suppressed: false })
       .where(
@@ -56,6 +56,8 @@ export async function recordMcpPostObservation(
           eq(mcpPostObservations.iri, iri),
           sql`${mcpPostObservations.startedAt} < ${startedAt}::timestamptz`,
         ),
-      );
+      )
+      .returning({ iri: mcpPostObservations.iri });
+    return restored != null;
   }
 }

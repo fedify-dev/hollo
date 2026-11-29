@@ -4,7 +4,10 @@ import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Transaction } from "./db";
 import { FEDIFY_ORIGIN } from "./env";
 import { toDate } from "./federation/date";
-import { isMcpPostVisible } from "./mcp-post-observations";
+import {
+  isMcpPostVisible,
+  recordMcpPostObservation,
+} from "./mcp-post-observations";
 import { getMcpOpenVisibility } from "./mcp-remote-post";
 import {
   accounts,
@@ -189,6 +192,7 @@ export async function saveMcpRemoteAccount(
 export async function saveMcpRemotePost(
   tx: Transaction,
   prepared: PreparedPost,
+  observedAt?: string,
 ) {
   const account = await saveMcpRemoteAccount(tx, prepared.account);
   const [parent] =
@@ -221,9 +225,14 @@ export async function saveMcpRemotePost(
     })
     .onConflictDoNothing({ target: posts.iri })
     .returning({ id: posts.id });
-  if (inserted != null) return inserted;
+  if (inserted != null) {
+    if (observedAt != null) {
+      await recordMcpPostObservation(prepared.post.iri, observedAt, false, tx);
+    }
+    return inserted;
+  }
   // Only repair a missing edge on a matching remote object.
-  const [existing] = await tx
+  const query = tx
     .select({ id: posts.id })
     .from(posts)
     .where(
@@ -236,7 +245,37 @@ export async function saveMcpRemotePost(
       ),
     )
     .limit(1);
+  const [existing] = await (observedAt == null
+    ? query
+    : query.for("no key update"));
   if (existing == null) throw new McpRemoteStoreConflict();
+  if (observedAt != null) {
+    const observation = await tx.query.mcpPostObservations.findFirst({
+      columns: { suppressed: true },
+      where: { iri: { eq: prepared.post.iri } },
+    });
+    const accepted = await recordMcpPostObservation(
+      prepared.post.iri,
+      observedAt,
+      false,
+      tx,
+    );
+    if (accepted && observation?.suppressed) {
+      const { contentHtml, name, summary, url, sensitive, updated } =
+        prepared.post;
+      await tx
+        .update(posts)
+        .set({
+          contentHtml,
+          name,
+          summary: summary ?? null,
+          url: url ?? null,
+          sensitive,
+          updated,
+        })
+        .where(eq(posts.id, existing.id));
+    }
+  }
   if (parent != null) {
     await tx
       .update(posts)
