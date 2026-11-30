@@ -43,6 +43,7 @@ type IssuedTokens = {
   scopes: McpScope[];
   refreshToken?: string;
 };
+const issuanceExpired = Symbol("MCP access token expired during issuance");
 
 export async function issueMcpOAuthGrant(
   grant: Omit<
@@ -69,6 +70,17 @@ async function databaseNow(tx: Transaction): Promise<Date> {
   return new Date(row.milliseconds);
 }
 
+async function withTokenIssuance<T>(
+  issue: (tx: Transaction) => Promise<T>,
+): Promise<T | null> {
+  try {
+    return await db.transaction(issue);
+  } catch (error) {
+    if (error === issuanceExpired) return null;
+    throw error;
+  }
+}
+
 async function issueConnectionTokens(
   tx: Transaction,
   connection: Connection,
@@ -77,7 +89,8 @@ async function issueConnectionTokens(
 ): Promise<IssuedTokens> {
   const accessToken = secret(connectionAccessPrefix);
   const refreshToken = secret(refreshPrefix);
-  const expiresIn = accessLifetime(connection.expires, now);
+  const lifetime = accessLifetime(connection.expires, now);
+  const expires = new Date(now.getTime() + lifetime * 1000);
   await tx.insert(mcpOAuthTokens).values({
     hash: digest(accessToken),
     connectionId: connection.id,
@@ -85,12 +98,17 @@ async function issueConnectionTokens(
     resource: connection.resource,
     clientId: connection.clientId,
     scopes,
-    expires: new Date(now.getTime() + expiresIn * 1000),
+    expires,
   });
   await tx.insert(mcpOAuthRefreshTokens).values({
     hash: digest(refreshToken),
     connectionId: connection.id,
   });
+  // Sample after the writes, while an expired issuance can still roll back.
+  const remaining = expires.getTime() - (await databaseNow(tx)).getTime();
+  if (remaining <= 0) throw issuanceExpired;
+  // Round a live token with less than a second remaining up to 1.
+  const expiresIn = Math.ceil(remaining / 1000);
   return { accessToken, expiresIn, scopes, refreshToken };
 }
 
@@ -125,7 +143,7 @@ export async function exchangeMcpOAuthGrant(
     return null;
   }
 
-  return await db.transaction(async (tx) => {
+  return await withTokenIssuance(async (tx) => {
     const [grant] = await tx
       .delete(mcpOAuthGrants)
       .where(
@@ -201,7 +219,7 @@ export async function refreshMcpOAuthToken(
 ): Promise<IssuedTokens | "invalid_scope" | null> {
   if (!refreshPattern.test(input.refreshToken)) return null;
   const hash = digest(input.refreshToken);
-  return await db.transaction(async (tx) => {
+  return await withTokenIssuance(async (tx) => {
     const [candidate] = await tx
       .select({ id: mcpOAuthRefreshTokens.connectionId })
       .from(mcpOAuthRefreshTokens)

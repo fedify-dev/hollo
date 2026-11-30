@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanDatabase } from "../tests/helpers";
 import { createAccount } from "../tests/helpers/oauth";
-import { db } from "./db";
+import { db, type Transaction } from "./db";
 import {
   authenticateMcpOAuthToken,
   exchangeMcpOAuthGrant,
@@ -154,6 +154,21 @@ describe("MCP OAuth connections", () => {
       resource,
     );
 
+  async function waitForBlockedTransaction(tx: Transaction) {
+    await expect
+      .poll(async () => {
+        const [row] = await tx.execute<{ waiting: boolean }>(sql`
+        SELECT EXISTS (
+          SELECT 1 FROM pg_locks
+          WHERE NOT granted
+            AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+        ) AS waiting
+      `);
+        return row.waiting;
+      })
+      .toBe(true);
+  }
+
   it("starts both connection deadlines at approval even when code redemption is delayed", async () => {
     const { code } = await approve(7, 30);
     const [grant] = await db
@@ -268,17 +283,60 @@ describe("MCP OAuth connections", () => {
 
   it("checks expiry again after a refresh waits on a connection lock", async () => {
     const { connection, tokens } = await connect();
-    let completeRefresh: Promise<unknown> | undefined;
-    await db.transaction(async (tx) => {
-      await tx
-        .update(mcpOAuthConnections)
-        .set({ expires: sql`clock_timestamp() + interval '1 second'` })
-        .where(eq(mcpOAuthConnections.id, connection.id));
-      completeRefresh = refresh(tokens.refreshToken!);
-      await tx.execute(sql`SELECT pg_sleep(1.1)`);
-    });
+    let completeRefresh: ReturnType<typeof refresh> | undefined;
+    try {
+      await db.transaction(async (tx) => {
+        await tx
+          .select({ id: mcpOAuthConnections.id })
+          .from(mcpOAuthConnections)
+          .where(eq(mcpOAuthConnections.id, connection.id))
+          .for("update");
+        completeRefresh = refresh(tokens.refreshToken!);
+        await waitForBlockedTransaction(tx);
+        // Expire the connection only once the refresh has reached the lock.
+        await tx
+          .update(mcpOAuthConnections)
+          .set({ expires: sql`clock_timestamp()` })
+          .where(eq(mcpOAuthConnections.id, connection.id));
+      });
+    } finally {
+      await completeRefresh;
+    }
     expect(await completeRefresh).toBeNull();
   });
+
+  it("rolls back a rotation when the access token expires during issuance", async () => {
+    const { connection, tokens } = await connect();
+    const [original] = await db
+      .update(mcpOAuthConnections)
+      .set({
+        expires: sql`statement_timestamp() + interval '3 seconds'`,
+        absoluteExpires: sql`statement_timestamp() + interval '4 seconds'`,
+      })
+      .where(eq(mcpOAuthConnections.id, connection.id))
+      .returning();
+    let pending: ReturnType<typeof refresh> | undefined;
+    try {
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`LOCK TABLE ${mcpOAuthTokens} IN SHARE MODE`);
+        pending = refresh(tokens.refreshToken!);
+        await waitForBlockedTransaction(tx);
+        await tx.execute(
+          sql`SELECT pg_sleep_until(${original.absoluteExpires.toISOString()}::timestamptz)`,
+        );
+      });
+    } finally {
+      await pending;
+    }
+    expect(await pending).toBeNull();
+    expect(await db.select().from(mcpOAuthRefreshTokens)).toMatchObject([
+      { consumed: null },
+    ]);
+    expect(await db.select().from(mcpOAuthTokens)).toHaveLength(1);
+    expect(await db.select().from(mcpOAuthConnections)).toMatchObject([
+      { expires: original.expires },
+    ]);
+  }, 10_000);
 
   it("cannot issue a valid token after a concurrent disconnect", async () => {
     const { connection, owner, tokens } = await connect();
