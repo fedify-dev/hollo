@@ -41,9 +41,11 @@ import {
   posts,
   timelinePosts,
 } from "../../schema";
-import { isUuid, uuid } from "../../uuid";
+import { isUuid, type Uuid, uuid } from "../../uuid";
 import {
+  buildPostVisibilityConditions,
   getApprovedFollowingAccountIds,
+  getPostVisibilityScope,
   postAccountIdInArray,
 } from "../visibility";
 
@@ -202,6 +204,27 @@ app.get(
   },
 );
 
+function isTimelineAuthorUnmuted(ownerId: Uuid): SQL {
+  return notInArray(
+    posts.accountId,
+    db
+      .select({ accountId: mutes.mutedAccountId })
+      .from(mutes)
+      .where(
+        and(
+          eq(mutes.accountId, ownerId),
+          or(
+            isNull(mutes.duration),
+            gt(
+              sql`${mutes.created} + ${mutes.duration}`,
+              sql`CURRENT_TIMESTAMP`,
+            ),
+          ),
+        ),
+      ),
+  );
+}
+
 app.get(
   "/home",
   scopeRequired(["read:statuses"]),
@@ -228,6 +251,9 @@ app.get(
     );
     let timeline: Parameters<typeof serializePost>[0][];
     if (TIMELINE_INBOXES) {
+      const visible = buildPostVisibilityConditions(
+        await getPostVisibilityScope(owner.id),
+      );
       timeline = await db.query.posts.findMany({
         where: and(
           inArray(
@@ -239,6 +265,8 @@ app.get(
               .where(
                 and(
                   eq(timelinePosts.accountId, owner.id),
+                  visible,
+                  isTimelineAuthorUnmuted(owner.id),
                   or(
                     isNull(posts.inReplyToIri),
                     isNotNull(posts.replyTargetId),
@@ -257,25 +285,6 @@ app.get(
           ),
           // Hide future posts
           lte(posts.published, sql`NOW() + INTERVAL '5 minutes'`),
-          // Hide the posts from the muted accounts:
-          notInArray(
-            posts.accountId,
-            db
-              .select({ accountId: mutes.mutedAccountId })
-              .from(mutes)
-              .where(
-                and(
-                  eq(mutes.accountId, owner.id),
-                  or(
-                    isNull(mutes.duration),
-                    gt(
-                      sql`${mutes.created} + ${mutes.duration}`,
-                      sql`CURRENT_TIMESTAMP`,
-                    ),
-                  ),
-                ),
-              ),
-          ),
           // Hide the posts from the blocked accounts:
           notInArray(
             posts.accountId,
@@ -521,6 +530,9 @@ app.get(
     if (list == null) return c.json({ error: "Record not found" }, 404);
     let timeline: Parameters<typeof serializePost>[0][];
     if (TIMELINE_INBOXES) {
+      const visible = buildPostVisibilityConditions(
+        await getPostVisibilityScope(owner.id),
+      );
       timeline = await db.query.posts.findMany({
         where: and(
           inArray(
@@ -532,6 +544,8 @@ app.get(
               .where(
                 and(
                   eq(listPosts.listId, list.id),
+                  visible,
+                  isTimelineAuthorUnmuted(owner.id),
                   or(
                     isNull(posts.inReplyToIri),
                     isNotNull(posts.replyTargetId),
@@ -549,25 +563,6 @@ app.get(
           ),
           // Hide future posts
           lte(posts.published, sql`NOW() + INTERVAL '5 minutes'`),
-          // Hide the posts from the muted accounts:
-          notInArray(
-            posts.accountId,
-            db
-              .select({ accountId: mutes.mutedAccountId })
-              .from(mutes)
-              .where(
-                and(
-                  eq(mutes.accountId, owner.id),
-                  or(
-                    isNull(mutes.duration),
-                    gt(
-                      sql`${mutes.created} + ${mutes.duration}`,
-                      sql`CURRENT_TIMESTAMP`,
-                    ),
-                  ),
-                ),
-              ),
-          ),
           // Hide the posts from the blocked accounts:
           notInArray(
             posts.accountId,

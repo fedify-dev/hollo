@@ -82,9 +82,14 @@ type TimelineList = List & {
   members: ListMember[];
 };
 
+interface TimelineVisibilityOptions {
+  allowMutedAuthor?: boolean;
+}
+
 export function shouldExcludePostFromTimeline(
   post: TimelinePost,
   owner: TimelineOwner,
+  { allowMutedAuthor = false }: TimelineVisibilityOptions = {},
 ): boolean {
   if (
     !isPostVisibleToAccount(post, owner.account) ||
@@ -111,7 +116,7 @@ export function shouldExcludePostFromTimeline(
       }
     }
     if (
-      mute.mutedAccountId === post.accountId ||
+      (!allowMutedAuthor && mute.mutedAccountId === post.accountId) ||
       mute.mutedAccountId === post.sharing?.accountId
     ) {
       return true;
@@ -123,18 +128,24 @@ export function shouldExcludePostFromTimeline(
 export function shouldIncludePostInTimeline(
   post: TimelinePost,
   owner: TimelineOwner,
+  options?: TimelineVisibilityOptions,
 ): boolean {
   return (
     post.accountId === owner.id ||
-    (!shouldExcludePostFromTimeline(post, owner) &&
-      matchesHomeTimeline(post, owner))
+    (!shouldExcludePostFromTimeline(post, owner, options) &&
+      matchesHomeTimeline(post, owner, options))
   );
 }
 
 function matchesHomeTimeline(
   post: TimelinePost,
   owner: TimelineOwner,
-  { checkParentModeration = true }: { checkParentModeration?: boolean } = {},
+  {
+    checkParentModeration = true,
+    allowMutedAuthor = false,
+  }: TimelineVisibilityOptions & {
+    checkParentModeration?: boolean;
+  } = {},
 ): boolean {
   if (post.accountId === owner.id) return true;
   if (post.replyTargetId == null && isReply(post)) {
@@ -163,7 +174,11 @@ function matchesHomeTimeline(
               (b) => b.blockedAccountId === replyTarget.accountId,
             ) &&
               !owner.account.mutes.some(
-                (m) => m.mutedAccountId === replyTarget.accountId,
+                (m) =>
+                  m.mutedAccountId === replyTarget.accountId &&
+                  !(
+                    allowMutedAuthor && replyTarget.accountId === post.accountId
+                  ),
               ))))
       );
     }
@@ -185,9 +200,10 @@ function matchesHomeTimeline(
 export function shouldIncludePostInList(
   post: TimelinePost,
   list: TimelineList,
+  options?: TimelineVisibilityOptions,
 ): boolean {
   return (
-    !shouldExcludePostFromTimeline(post, list.accountOwner) &&
+    !shouldExcludePostFromTimeline(post, list.accountOwner, options) &&
     matchesListTimeline(post, list)
   );
 }
@@ -217,7 +233,12 @@ export async function appendPostToTimelines(
     ExtractTablesWithRelations<typeof schema>
   >,
   post: TimelinePost,
-  { reconcile = false }: { reconcile?: boolean } = {},
+  {
+    reconcile = false,
+    ...visibilityOptions
+  }: TimelineVisibilityOptions & {
+    reconcile?: boolean;
+  } = {},
 ): Promise<void> {
   const owners = await db.query.accountOwners.findMany({
     with: {
@@ -255,7 +276,7 @@ export async function appendPostToTimelines(
       ? { ...post, replyTarget: null, replyTargetId: null, inReplyToIri: null }
       : null;
   for (const owner of owners) {
-    if (shouldIncludePostInTimeline(post, owner)) {
+    if (shouldIncludePostInTimeline(post, owner, visibilityOptions)) {
       await db
         .insert(schema.timelinePosts)
         .values({
@@ -279,7 +300,7 @@ export async function appendPostToTimelines(
     }
   }
   for (const list of lists) {
-    if (shouldIncludePostInList(post, list)) {
+    if (shouldIncludePostInList(post, list, visibilityOptions)) {
       await db
         .insert(schema.listPosts)
         .values({
@@ -308,6 +329,7 @@ export async function appendPostToTimelines(
 export async function refreshPostInTimelines(
   db: Parameters<typeof appendPostToTimelines>[0],
   postId: Uuid,
+  visibilityOptions?: TimelineVisibilityOptions,
 ): Promise<void> {
   await db.transaction(async (tx) => {
     const [row] = await tx
@@ -325,7 +347,10 @@ export async function refreshPostInTimelines(
       },
     });
     if (post == null) return;
-    await appendPostToTimelines(tx, post, { reconcile: true });
+    await appendPostToTimelines(tx, post, {
+      ...visibilityOptions,
+      reconcile: true,
+    });
   });
 }
 

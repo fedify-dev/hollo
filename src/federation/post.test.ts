@@ -534,10 +534,10 @@ describe("persistPost", () => {
       visibility: "public",
     });
     const reply = note.clone({ replyTarget: parentIri });
-    await expect(
+    const persistWithUnavailableAttachment = (object: Note) =>
       persistPost(
         db,
-        reply.clone({
+        object.clone({
           attachments: [new URL("https://remote.test/attachments/unavailable")],
         }),
         "https://hollo.test",
@@ -547,8 +547,10 @@ describe("persistPost", () => {
             throw new Error("Attachment is unavailable");
           },
         },
-      ),
-    ).rejects.toThrow("Attachment is unavailable");
+      );
+    await expect(persistWithUnavailableAttachment(reply)).rejects.toThrow(
+      "Attachment is unavailable",
+    );
     expect(
       await db.query.posts.findFirst({ where: eq(posts.id, post!.id) }),
     ).toMatchObject({ replyTargetId: parentId });
@@ -567,6 +569,18 @@ describe("persistPost", () => {
       mutedAccountId: author.id,
     });
     await persist(reply);
+    await expect(persistWithUnavailableAttachment(note)).rejects.toThrow(
+      "Attachment is unavailable",
+    );
+    expect(
+      await db.query.posts.findFirst({ where: eq(posts.id, post!.id) }),
+    ).toMatchObject({ replyTargetId: null, inReplyToIri: null });
+    await persist(note);
+    expect(await db.query.timelinePosts.findFirst({ where })).toBeDefined();
+    expect(
+      await db.query.listPosts.findFirst({ where: listWhere }),
+    ).toBeDefined();
+    await persist(reply);
     await db.delete(mutes).where(eq(mutes.id, mutedAuthorId));
     expect(await db.query.timelinePosts.findFirst({ where })).toBeUndefined();
     expect(
@@ -580,7 +594,60 @@ describe("persistPost", () => {
       approved: new Date(),
     });
     await db.insert(listMembers).values({ listId, accountId: parentAuthor.id });
-    await persist(reply);
+    const eligibleParentIri = new URL(
+      "https://remote.test/notes/eligible-parent",
+    );
+    await db.insert(posts).values({
+      id: crypto.randomUUID() as Uuid,
+      iri: eligibleParentIri.href,
+      accountId: parentAuthor.id,
+      type: "Note",
+      visibility: "public",
+    });
+    const eligibleReply = note.clone({ replyTarget: eligibleParentIri });
+    await db.insert(mutes).values({
+      id: mutedAuthorId,
+      accountId: owner.id,
+      mutedAccountId: author.id,
+    });
+    await persist(
+      eligibleReply.clone({ to: new URL("https://remote.test/@someone-else") }),
+    );
+    expect(await db.query.timelinePosts.findFirst({ where })).toBeUndefined();
+    expect(
+      await db.query.listPosts.findFirst({ where: listWhere }),
+    ).toBeUndefined();
+    await persist(eligibleReply);
+    await db.delete(mutes).where(eq(mutes.id, mutedAuthorId));
+    expect(await db.query.timelinePosts.findFirst({ where })).toBeDefined();
+    expect(
+      await db.query.listPosts.findFirst({ where: listWhere }),
+    ).toBeDefined();
+    await persist(note.clone({ replyTarget: parent }));
+    expect(await db.query.timelinePosts.findFirst({ where })).toBeUndefined();
+    expect(
+      await db.query.listPosts.findFirst({ where: listWhere }),
+    ).toBeUndefined();
+    const selfParentIri = new URL("https://remote.test/notes/self-thread");
+    await db.insert(posts).values({
+      id: crypto.randomUUID() as Uuid,
+      iri: selfParentIri.href,
+      accountId: author.id,
+      type: "Note",
+      visibility: "public",
+    });
+    await db.insert(mutes).values({
+      id: mutedAuthorId,
+      accountId: owner.id,
+      mutedAccountId: author.id,
+    });
+    await persist(note.clone({ replyTarget: selfParentIri }));
+    await db.delete(mutes).where(eq(mutes.id, mutedAuthorId));
+    expect(await db.query.timelinePosts.findFirst({ where })).toBeDefined();
+    expect(
+      await db.query.listPosts.findFirst({ where: listWhere }),
+    ).toBeDefined();
+
     for (const account of [parentAuthor, author]) {
       const muteId = crypto.randomUUID() as Uuid;
       await db.insert(mutes).values({
@@ -588,7 +655,7 @@ describe("persistPost", () => {
         accountId: owner.id,
         mutedAccountId: account.id,
       });
-      await persist(reply);
+      await persist(eligibleReply);
       expect(await db.query.timelinePosts.findFirst({ where })).toBeDefined();
       expect(
         await db.query.listPosts.findFirst({ where: listWhere }),
