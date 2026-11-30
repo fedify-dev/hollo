@@ -487,6 +487,11 @@ export async function persistPost(
       mentionRows.push(...result);
     }
   }
+  // The post and mentions are available for reconciliation even if an
+  // attachment lookup later fails.
+  await refreshPostInTimelines(db, post.id, {
+    allowMutedAuthor: existingPost != null,
+  });
   await db.delete(media).where(eq(media.postId, post.id));
   for await (const attachment of object.getAttachments(options)) {
     if (
@@ -560,13 +565,6 @@ export async function persistPost(
       repliesIri,
     });
   }
-  // Reconcile successful retries too: a previous attempt may have saved the
-  // new reply target before a later attachment or mention lookup failed.
-  await refreshPostInTimelines(db, post.id, {
-    // The current mute still filters cached reads. Resolve this on each
-    // successful update, including a retry after the reply target was cleared.
-    allowMutedAuthor: existingPost != null,
-  });
   return { ...post, account, mentions: mentionRows };
 }
 

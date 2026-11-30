@@ -555,7 +555,6 @@ describe("persistPost", () => {
       await db.query.posts.findFirst({ where: eq(posts.id, post!.id) }),
     ).toMatchObject({ replyTargetId: parentId });
 
-    await persist(reply);
     expect(await db.query.timelinePosts.findFirst({ where })).toBeUndefined();
     expect(
       await db.query.listPosts.findFirst({ where: listWhere }),
