@@ -336,25 +336,56 @@ export async function persistPost(
         : parentId,
       inReplyToIri: replyTargetObj?.iri ?? declaredParentIri,
     };
+    const insertPost = () =>
+      writer
+        .insert(posts)
+        .values({
+          ...postValues,
+          repliesCount: existingPost?.repliesCount ?? 0,
+          id: uuidv7(+(published ?? updated)),
+          iri,
+        })
+        .onConflictDoNothing({ target: [posts.iri] })
+        .returning();
+    const [inserted] = await insertPost();
+    if (inserted != null) return inserted;
+
+    // Another delivery may have changed the link while remote lookups ran.
+    const [previous] = await writer
+      .select({ replyTargetId: posts.replyTargetId })
+      .from(posts)
+      .where(eq(posts.iri, iri))
+      .for("no key update");
+    if (previous == null) return (await insertPost())[0];
     const [written] = await writer
-      .insert(posts)
-      .values({
-        ...postValues,
-        repliesCount: existingPost?.repliesCount ?? 0,
-        id: uuidv7(+(published ?? updated)),
-        iri,
-      })
-      .onConflictDoUpdate({
-        target: [posts.iri],
-        set: postValues,
-      })
+      .update(posts)
+      .set(postValues)
+      .where(eq(posts.iri, iri))
       .returning();
+    if (previous.replyTargetId !== postValues.replyTargetId) {
+      const affected = [
+        previous.replyTargetId,
+        postValues.replyTargetId,
+      ].filter((id) => id != null);
+      const localParents = await writer
+        .select({ id: posts.id })
+        .from(posts)
+        .where(
+          and(
+            inArray(posts.id, affected),
+            inArray(
+              posts.accountId,
+              writer.select({ id: accountOwners.id }).from(accountOwners),
+            ),
+          ),
+        )
+        .orderBy(posts.id)
+        .for("no key update");
+      for (const parent of localParents) await updatePostStats(writer, parent);
+    }
     return written;
   };
-  let post =
-    replyTargetObj == null
-      ? await writePost(db)
-      : await db.transaction(writePost);
+  let post = await db.transaction(writePost);
   if (post == null) return null;
   if (object instanceof Question) {
     const options: [string, number][] = [];

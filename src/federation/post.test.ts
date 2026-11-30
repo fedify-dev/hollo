@@ -967,8 +967,44 @@ describe("incoming replies and votes", () => {
   );
 
   it("updates the parent IRI of an existing direct reply without a second mention", async () => {
-    const { ctx, create, note, recipient } = await createReply();
+    const { ctx, create, note, recipient, parent } = await createReply();
+    const oldId = crypto.randomUUID() as Uuid;
+    const newId = crypto.randomUUID() as Uuid;
+    const newParent = new URL("https://hollo.test/new-parent");
+    await db.insert(posts).values([
+      {
+        id: oldId,
+        iri: parent.href,
+        accountId: recipient.id,
+        type: "Note",
+        visibility: "direct",
+      },
+      {
+        id: newId,
+        iri: newParent.href,
+        accountId: recipient.id,
+        type: "Note",
+        visibility: "direct",
+      },
+    ]);
     await onCreated(ctx, create);
+    const parentCounts = async () =>
+      Promise.all(
+        [oldId, newId].map(
+          async (id) =>
+            (await db.query.posts.findFirst({ where: eq(posts.id, id) }))
+              ?.repliesCount,
+        ),
+      );
+    expect(await parentCounts()).toEqual([1, 0]);
+    await onPostUpdated(
+      ctx,
+      new Update({
+        actor: create.actorId,
+        object: note.clone({ replyTarget: newParent }),
+      }),
+    );
+    expect(await parentCounts()).toEqual([0, 1]);
     const target = new URL("https://third.test/notes/new-parent");
     const update = new Update({
       actor: create.actorId,
@@ -983,6 +1019,7 @@ describe("incoming replies and votes", () => {
       );
     };
     await onPostUpdated({ ...ctx, documentLoader }, update);
+    expect(await parentCounts()).toEqual([0, 0]);
     expect(
       await db.query.posts.findFirst({ where: eq(posts.iri, note.id!.href) }),
     ).toMatchObject({ replyTargetId: null, inReplyToIri: target.href });
