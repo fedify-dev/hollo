@@ -11,7 +11,8 @@ import { mountMcp } from "./mcp";
 import { createMcpOAuth } from "./mcp-oauth";
 import { authenticateMcpOAuthToken } from "./mcp-oauth-credentials";
 import mcpSettings from "./pages/mcp-settings";
-import { mcpOAuthClients } from "./schema";
+import { mcpOAuthClients, mcpOAuthGrants, posts } from "./schema";
+import { uuidv7 } from "./uuid";
 
 const origin = "https://hollo.test";
 const issuer = `${origin}/oauth/mcp`;
@@ -170,6 +171,162 @@ describe("MCP OAuth issuer", () => {
     },
   );
 
+  it("issues an opt-in thread scope only after both direct message choices are approved", async () => {
+    await createAccount();
+    const owner = await createAccount({ username: "second" });
+    const clientId = uuidv7();
+    await db.insert(mcpOAuthClients).values({
+      id: clientId,
+      name: "Thread client",
+      redirectUris: [callback],
+    });
+    const scopes = ["mcp:read", "mcp:direct", "mcp:direct-thread"];
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: callback,
+      resource,
+      scope: scopes.join(" "),
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state: "thread-consent",
+    });
+    const headers = {
+      Cookie: await getLoginCookie(),
+      "Sec-Fetch-Site": "same-origin",
+    };
+    const consent = async (method: "GET" | "POST", selected: string[] = []) => {
+      const body = new URLSearchParams({
+        decision: "allow",
+        account: owner.id,
+      });
+      for (const scope of selected) body.append("protected_scopes", scope);
+      return await app.request(`${issuer}/authorize?${query}`, {
+        method,
+        headers,
+        body: method === "POST" ? body : undefined,
+      });
+    };
+    const threadInput = (markup: string) =>
+      markup
+        .match(/<input\b[^>]*>/g)
+        ?.find((input) => input.includes('value="mcp:direct-thread"'));
+
+    query.set("scope", "mcp:read mcp:direct-thread");
+    for (const method of ["GET", "POST"] as const) {
+      const invalid = await consent(method);
+      expect(invalid.status).toBe(303);
+      expect(
+        new URL(invalid.headers.get("Location")!).searchParams.get("error"),
+      ).toBe("invalid_scope");
+    }
+    query.set("scope", "mcp:read mcp:direct");
+    expect(threadInput(await (await consent("GET")).text())).toBeUndefined();
+    query.set("scope", scopes.join(" "));
+    const initial = threadInput(await (await consent("GET")).text());
+    expect(initial).toContain('name="protected_scopes"');
+    expect(initial).not.toMatch(/\schecked(?:[=\s/>])/);
+    const rejected = await consent("POST", ["mcp:direct-thread"]);
+    expect(rejected.status).toBe(400);
+    expect(rejected.headers.get("Cache-Control")).toBe("no-store");
+    expectNoFraming(rejected);
+    const markup = await rejected.text();
+    expect(markup).toContain("also select the direct message permission.");
+    expect(markup).toContain("state=thread-consent");
+    expect(
+      markup
+        .match(/<input\b[^>]*>/g)
+        ?.find((input) => input.includes(`value="${owner.id}"`)),
+    ).toMatch(/\schecked(?:[=\s/>])/);
+    expect(threadInput(markup)).toMatch(/\schecked(?:[=\s/>])/);
+    expect(threadInput(markup)).toContain(
+      'aria-describedby="consent-direct-thread-help"',
+    );
+    expect(markup).toContain('id="consent-direct-thread-help" role="alert"');
+    expect(await db.select().from(mcpOAuthGrants)).toEqual([]);
+
+    const approve = async (selection: string[]) => {
+      const approved = await consent("POST", selection);
+      expect(approved.status).toBe(303);
+      const code = new URL(approved.headers.get("Location")!).searchParams.get(
+        "code",
+      )!;
+      const response = await app.request(`${issuer}/token`, {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_id: clientId,
+          redirect_uri: callback,
+          code,
+          resource,
+          code_verifier: verifier,
+        }),
+      });
+      expect(response.status).toBe(200);
+      return await response.json();
+    };
+    const directOnly = await approve(["mcp:direct"]);
+    expect(directOnly.scope).toBe("mcp:read mcp:direct");
+    const token = await approve(scopes.slice(1));
+    expect(token.scope).toBe(scopes.join(" "));
+
+    const root = uuidv7();
+    const child = uuidv7();
+    const rootUrl = `${origin}/posts/dm-root`;
+    await db.insert(posts).values([
+      {
+        id: root,
+        iri: rootUrl,
+        accountId: owner.id,
+        type: "Note",
+        visibility: "direct",
+        published: new Date(),
+      },
+      {
+        id: child,
+        iri: `${origin}/posts/dm-child`,
+        accountId: owner.id,
+        type: "Note",
+        visibility: "direct",
+        published: new Date(),
+        replyTargetId: root,
+      },
+    ]);
+    const thread = await app.request(resource, {
+      method: "POST",
+      headers: {
+        Accept: "application/json, text/event-stream",
+        Authorization: `Bearer ${token.access_token}`,
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2025-11-25",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "get_thread", arguments: { url: rootUrl } },
+      }),
+    });
+    expect(thread.status).toBe(200);
+    const body = await thread.text();
+    const payload = thread.headers
+      .get("Content-Type")
+      ?.startsWith("text/event-stream")
+      ? body
+          .split(/\r?\n/)
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6)
+      : body;
+    expect(JSON.parse(payload ?? "")).toMatchObject({
+      result: {
+        structuredContent: {
+          post: { id: root },
+          replies: [{ id: child, reply_to: root }],
+        },
+      },
+    });
+  });
+
   it("publishes a dedicated issuer and authorizes a preregistered client", async () => {
     const account = await createAccount();
     const cookie = await getLoginCookie();
@@ -208,6 +365,7 @@ describe("MCP OAuth issuer", () => {
         "mcp:timelines",
         "mcp:followers",
         "mcp:direct",
+        "mcp:direct-thread",
       ],
       token_endpoint_auth_methods_supported: ["none"],
       authorization_response_iss_parameter_supported: true,
@@ -273,7 +431,6 @@ describe("MCP OAuth issuer", () => {
       "mcp:direct",
       "mcp:followers",
       "mcp:bookmarks mcp:direct",
-      "mcp:read mcp:direct mcp:direct-thread",
     ]) {
       const invalid = await app.request(authorize({ ...query, scope }), {
         headers,

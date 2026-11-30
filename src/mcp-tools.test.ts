@@ -346,6 +346,75 @@ describe("MCP read-only tools", () => {
     expect((await call("publish_post", {})).error).toBeDefined();
   });
 
+  it("requires the thread scope at execution and rechecks it before returning DMs", async () => {
+    const scopes: McpScope[] = ["mcp:read", "mcp:direct", "mcp:direct-thread"];
+    const { owner, token } = await seed(scopes);
+    const legacy = await issueManualMcpToken(owner.id, {
+      name: "Legacy client",
+      scopes: scopes.slice(0, 2),
+      lifetimeDays: 1,
+    });
+    const root = uuidv7();
+    const reply = uuidv7();
+    const dmUrl = `${origin}/posts/dm-root`;
+    await db.insert(posts).values([
+      {
+        id: root,
+        accountId: owner.id,
+        type: "Note",
+        visibility: "direct",
+        iri: dmUrl,
+        published,
+      },
+      {
+        id: reply,
+        accountId: owner.id,
+        type: "Note",
+        visibility: "direct",
+        iri: `${origin}/posts/dm-reply`,
+        published,
+        replyTargetId: root,
+      },
+    ]);
+    const thread = async (app: Hono, secret: string) =>
+      (
+        await responseBody(
+          await request(app, secret, "2025-11-25", "tools/call", {
+            name: "get_thread",
+            arguments: { url: dmUrl, backfill: true },
+          }),
+        )
+      ).result;
+    expect(await thread(appFor(), legacy.secret)).toMatchObject({
+      structuredContent: { post: { id: root }, ancestors: [], replies: [] },
+    });
+    expect(await thread(appFor(), token.secret)).toMatchObject({
+      structuredContent: {
+        post: { id: root },
+        replies: [{ id: reply }],
+        backfill: { status: "partial", reasons: ["local_only"] },
+      },
+    });
+
+    let calls = 0;
+    const narrowed = appFor(async (request, resource, database) => {
+      const auth = await authenticateManualMcpToken(
+        request,
+        resource,
+        database,
+      );
+      if (auth == null || ++calls < 4) return auth;
+      return {
+        ...auth,
+        scopes: auth.scopes.filter((scope) => scope !== "mcp:direct-thread"),
+      };
+    });
+    const denied = await thread(narrowed, token.secret);
+    expect(denied).toMatchObject({ isError: true });
+    expect(denied.structuredContent).toBeUndefined();
+    expect(JSON.stringify(denied)).not.toContain(reply);
+  });
+
   it("rechecks the real credential after transport authentication", async () => {
     const { owner, token } = await seed(["mcp:read"]);
     let calls = 0;

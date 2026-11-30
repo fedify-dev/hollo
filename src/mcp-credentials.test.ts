@@ -52,9 +52,6 @@ describe("Manual MCP credentials", () => {
     expect(parse(["mcp:bookmarks", "mcp:direct"]).success).toBe(false);
     expect(parse(["mcp:bookmarks", "mcp:followers"]).success).toBe(true);
     expect(parse(["mcp:read", "mcp:direct"]).success).toBe(true);
-    expect(parse(["mcp:read", "mcp:direct", "mcp:direct-thread"]).success).toBe(
-      false,
-    );
   });
 
   it("binds the token to its owner and exact scopes, without storing its secret", async () => {

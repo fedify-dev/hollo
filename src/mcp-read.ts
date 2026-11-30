@@ -167,7 +167,7 @@ export function createMcpLocalReads(
   useTimelineInboxes = TIMELINE_INBOXES,
   permissions: McpPostPermissions = {},
 ) {
-  const visiblePost = (owner: Uuid, explicitLookup = false) => {
+  const visiblePost = (owner: Uuid, includeDirect = false) => {
     const recipient = or(
       eq(posts.accountId, owner),
       exists(
@@ -202,7 +202,7 @@ export function createMcpLocalReads(
               ),
             )
           : undefined,
-        explicitLookup && permissions.direct
+        includeDirect && permissions.direct
           ? and(eq(posts.visibility, "direct"), recipient)
           : undefined,
       ),
@@ -476,13 +476,17 @@ export function createMcpLocalReads(
     async getThread(owner: Uuid, url: string) {
       const root = await findPost(owner, url);
       if (root == null) return null;
+      const visibleRelative = visiblePost(
+        owner,
+        root.visibility === "direct" && permissions.directThread === true,
+      );
       const ancestors: ReadPost[] = [];
       const replies: ReadPost[] = [];
       const seen = new Set([root.id]);
       let ancestor = root.replyTargetId;
       while (ancestor != null && ancestors.length < 32 && !seen.has(ancestor)) {
         const [parent] = await postQuery()
-          .where(and(visiblePost(owner), eq(posts.id, ancestor)))
+          .where(and(visibleRelative, eq(posts.id, ancestor)))
           .limit(1);
         if (parent == null) break;
         ancestors.unshift(parent);
@@ -496,7 +500,7 @@ export function createMcpLocalReads(
         const children = await postQuery()
           .where(
             and(
-              visiblePost(owner),
+              visibleRelative,
               inArray(posts.replyTargetId, frontier),
               notInArray(posts.id, [...seen]),
             ),
@@ -520,7 +524,7 @@ export function createMcpLocalReads(
         ancestors.length === 32 && ancestor != null && !seen.has(ancestor)
           ? (
               await postQuery()
-                .where(and(visiblePost(owner), eq(posts.id, ancestor)))
+                .where(and(visibleRelative, eq(posts.id, ancestor)))
                 .limit(1)
             ).length !== 0
           : false;

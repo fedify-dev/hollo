@@ -1,9 +1,6 @@
 import { mcpScopeEnum, type McpScope } from "./schema";
 
-// Advertise and accept the expansion once thread traversal supports it.
-export const mcpSupportedScopes = mcpScopeEnum.enumValues.filter(
-  (scope): boolean => scope !== "mcp:direct-thread",
-);
+export const mcpSupportedScopes = mcpScopeEnum.enumValues;
 
 export const mcpScopeLabels: Record<McpScope, string> = {
   "mcp:read": "Search and look up public and unlisted posts and accounts",
@@ -59,4 +56,5 @@ export const mcpProtectedScopeWarning =
 export interface McpPostPermissions {
   followers?: boolean;
   direct?: boolean;
+  directThread?: boolean;
 }

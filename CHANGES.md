@@ -163,7 +163,9 @@ To be released.
     The tools can search public and unlisted posts and look up accounts and
     threads.  Separate permissions grant access to bookmarks and timelines.
     Optional permissions let clients read followers-only posts you can see
-    and open direct messages by URL.  The tools cannot post, follow, or take
+    and open direct messages by URL.  A separate permission lets clients read
+    stored replies and ancestors when opening a direct message thread.  The
+    tools cannot post, follow, or take
     other actions as you.  [[#707], [#708], [#711]]
 
  -  Added `from:me` to search posts from the account you're signed in to.

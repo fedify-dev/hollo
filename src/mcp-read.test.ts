@@ -310,14 +310,90 @@ describe("Local MCP read services", () => {
     expect(
       await direct.search(owner.id, { query: "MCP fixtures", type: "posts" }),
     ).toMatchObject({ posts: [] });
-    const publicRoot = await createPost(author.id, "public-root");
-    await createPost(owner.id, "direct-relative", {
-      visibility: "direct",
-      replyTargetId: publicRoot,
+    const thread = createMcpLocalReads(() => sql`TRUE`, false, {
+      direct: true,
+      directThread: true,
+      followers: true,
     });
-    expect(
-      await direct.getThread(owner.id, postUrl("public-root")),
-    ).toMatchObject({
+    for (const visibility of ["public", "private"] as const) {
+      const rootName = `${visibility}-root`;
+      const root = await createPost(author.id, rootName, { visibility });
+      await createPost(owner.id, `${visibility}-root-direct-relative`, {
+        visibility: "direct",
+        replyTargetId: root,
+      });
+      expect(await thread.getThread(owner.id, postUrl(rootName))).toMatchObject(
+        {
+          post: { id: root },
+          replies: [],
+          truncated: false,
+        },
+      );
+    }
+  });
+
+  it("reads the stored DM chain from either end only with thread permission", async () => {
+    const owner = await createAccount();
+    const remote = await createAccount({ username: "correspondent" });
+    const messages: Uuid[] = [];
+    for (let index = 0; index < 7; index++) {
+      const incoming = index % 2 === 0;
+      const id = await createPost(
+        incoming ? remote.id : owner.id,
+        `dm-${index}`,
+        {
+          visibility: "direct",
+          replyTargetId: messages.at(-1),
+        },
+      );
+      if (incoming)
+        await db.insert(mentions).values({ postId: id, accountId: owner.id });
+      messages.push(id);
+    }
+    const single = createMcpLocalReads(() => sql`TRUE`, false, {
+      direct: true,
+    });
+    const thread = createMcpLocalReads(() => sql`TRUE`, false, {
+      direct: true,
+      directThread: true,
+    });
+    const entries = messages.map((id, index) => ({
+      id,
+      reply_to: messages[index - 1] ?? null,
+    }));
+    expect(await thread.getThread(owner.id, postUrl("dm-0"))).toMatchObject({
+      ancestors: [],
+      post: entries[0],
+      replies: entries.slice(1),
+      truncated: false,
+    });
+    expect(await thread.getThread(owner.id, postUrl("dm-6"))).toMatchObject({
+      ancestors: entries.slice(0, -1),
+      post: entries[6],
+      replies: [],
+      truncated: false,
+    });
+    expect(await thread.getThread(owner.id, postUrl("dm-3"))).toMatchObject({
+      ancestors: entries.slice(0, 3),
+      post: entries[3],
+      replies: entries.slice(4),
+      truncated: false,
+    });
+    expect(await single.getThread(owner.id, postUrl("dm-6"))).toMatchObject({
+      ancestors: [],
+      post: { id: messages[6], reply_to: null },
+      replies: [],
+      truncated: false,
+    });
+
+    await db.delete(mentions).where(eq(mentions.postId, messages[2]));
+    expect(await thread.getThread(owner.id, postUrl("dm-0"))).toMatchObject({
+      ancestors: [],
+      replies: [entries[1]],
+      truncated: false,
+    });
+    expect(await thread.getThread(owner.id, postUrl("dm-6"))).toMatchObject({
+      ancestors: [{ ...entries[3], reply_to: null }, ...entries.slice(4, 6)],
       replies: [],
       truncated: false,
     });
