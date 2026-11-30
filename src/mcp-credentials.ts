@@ -18,17 +18,26 @@ const scopesSchema = z
   .array(z.enum(mcpSupportedScopes))
   .min(1)
   .max(mcpSupportedScopes.length)
-  .transform((scopes) => [...new Set(scopes)])
-  .superRefine((scopes, ctx) => {
-    const error = mcpScopeDependencyError(scopes);
-    if (error != null) ctx.addIssue({ code: "custom", message: error.message });
-  });
+  .transform((scopes) => [...new Set(scopes)]);
 
-export const manualMcpTokenInput = z.object({
+export const manualMcpTokenFields = z.object({
   name: z.string().trim().min(1).max(128),
   scopes: scopesSchema,
   lifetimeDays: z.number().int().min(1).max(365),
 });
+
+export const manualMcpTokenInput = manualMcpTokenFields.superRefine(
+  ({ scopes }, ctx) => {
+    const error = mcpScopeDependencyError(scopes);
+    if (error != null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["scopes"],
+        message: error.message,
+      });
+    }
+  },
+);
 
 export async function issueManualMcpToken(
   accountOwnerId: Uuid,

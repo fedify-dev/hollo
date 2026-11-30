@@ -34,8 +34,7 @@ export function mcpScopeDependencyError(scopes: readonly McpScope[]) {
   ) {
     return {
       kind: "direct_thread_prerequisite",
-      message:
-        "Reading direct message threads requires both search and lookup and direct message permissions.",
+      message: "mcp:direct-thread requires both mcp:read and mcp:direct.",
     } as const;
   }
   if (scopes.includes("mcp:direct") && !scopes.includes("mcp:read")) {

@@ -25,8 +25,8 @@ import {
   mcpScopeLabels,
   mcpSupportedScopes,
 } from "./mcp-permissions";
-import { mcpOAuthClients } from "./schema";
-import { isUuid, uuid } from "./uuid";
+import { mcpOAuthClients, type McpScope } from "./schema";
+import { isUuid, uuid, type Uuid } from "./uuid";
 
 const scopeSchema = z
   .string()
@@ -194,23 +194,23 @@ export function createMcpOAuth(
     await next();
   });
 
-  app.get(authorizePath, loginRequired, async (c) => {
-    const request = new URL(c.req.url);
-    const authorization = await checkAuthorization(request, c.req.raw.signal);
-    if (authorization == null) return c.json({ error: "invalid_request" }, 400);
-    if (authorization.error != null) {
-      return c.redirect(
-        callbackUrl(c.req.url, authorization.data, authorization.error),
-        303,
-      );
-    }
+  type VerifiedAuthorization = Extract<
+    NonNullable<Awaited<ReturnType<typeof checkAuthorization>>>,
+    { client: unknown }
+  >;
+
+  async function renderConsent(
+    authorization: VerifiedAuthorization,
+    request: URL,
+    selection?: { owner: Uuid; scopes: readonly McpScope[] },
+  ) {
     const { data, client } = authorization;
     const protectedScopes = data.scope.filter(isMcpProtectedScope);
     const owners = await db.query.accountOwners.findMany({
       orderBy: { handle: "asc" },
       with: { account: { columns: { name: true, handle: true } } },
     });
-    return c.html(
+    return (
       <DashboardLayout title="Hollo: Authorize MCP" selectedMenu="mcp">
         <div class="space-y-4">
           <h1 class="text-2xl font-semibold">Authorize {client.name}</h1>
@@ -251,7 +251,9 @@ export function createMcpOAuth(
                       type="radio"
                       name="account"
                       value={id}
-                      checked={index === 0}
+                      checked={
+                        selection == null ? index === 0 : selection.owner === id
+                      }
                       required
                       class="mt-1 size-4 shrink-0 accent-brand-600 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 dark:accent-brand-500 dark:focus-visible:ring-offset-neutral-950"
                     />
@@ -275,12 +277,32 @@ export function createMcpOAuth(
               <fieldset class="space-y-2">
                 <legend class="font-medium">Optional non-public access</legend>
                 <p>{mcpProtectedScopeWarning}</p>
+                {protectedScopes.includes("mcp:direct-thread") && (
+                  <p
+                    id="consent-direct-thread-help"
+                    role={selection ? "alert" : undefined}
+                    class={
+                      selection
+                        ? "text-xs text-red-600 dark:text-red-400"
+                        : undefined
+                    }
+                  >
+                    To read direct message threads, also select the direct
+                    message permission.
+                  </p>
+                )}
                 {protectedScopes.map((scope) => (
                   <CheckboxField
                     id={`consent-${scope}`}
                     name="protected_scopes"
                     value={scope}
                     label={mcpScopeLabels[scope]}
+                    checked={selection?.scopes.includes(scope)}
+                    aria-describedby={
+                      scope === "mcp:direct-thread"
+                        ? "consent-direct-thread-help"
+                        : undefined
+                    }
                   />
                 ))}
               </fieldset>
@@ -299,8 +321,21 @@ export function createMcpOAuth(
             </div>
           </form>
         </div>
-      </DashboardLayout>,
+      </DashboardLayout>
     );
+  }
+
+  app.get(authorizePath, loginRequired, async (c) => {
+    const request = new URL(c.req.url);
+    const authorization = await checkAuthorization(request, c.req.raw.signal);
+    if (authorization == null) return c.json({ error: "invalid_request" }, 400);
+    if (authorization.error != null) {
+      return c.redirect(
+        callbackUrl(c.req.url, authorization.data, authorization.error),
+        303,
+      );
+    }
+    return c.html(await renderConsent(authorization, request));
   });
 
   app.post(authorizePath, csrf(), loginRequired, async (c) => {
@@ -333,6 +368,16 @@ export function createMcpOAuth(
       const scopes = data.scope.filter(
         (scope) => !isMcpProtectedScope(scope) || selected.includes(scope),
       );
+      const error = mcpScopeDependencyError(scopes);
+      if (error != null) {
+        return c.html(
+          await renderConsent(authorization, new URL(c.req.url), {
+            owner: owner.id,
+            scopes,
+          }),
+          400,
+        );
+      }
       const code = await issueMcpOAuthGrant({
         accountOwnerId: owner.id,
         clientId: data.client_id,
