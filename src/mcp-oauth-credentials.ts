@@ -3,10 +3,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gt, sql } from "drizzle-orm";
 
 import { db, type DatabaseLike } from "./db";
+import { MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS } from "./env";
 import { getMcpBearerCredential } from "./mcp-bearer";
 import { mcpOAuthGrants, mcpOAuthTokens } from "./schema";
 
-const tokenLifetime = 3600;
 const grantLifetime = 300;
 const digest = (value: string, encoding: "hex" | "base64url" = "hex") =>
   createHash("sha256").update(value).digest(encoding);
@@ -49,7 +49,7 @@ export async function exchangeMcpOAuthGrant(input: {
             : eq(mcpOAuthGrants.redirectUri, input.redirectUri),
           eq(mcpOAuthGrants.resource, input.resource),
           eq(mcpOAuthGrants.challenge, digest(input.verifier, "base64url")),
-          gt(mcpOAuthGrants.expires, sql`CURRENT_TIMESTAMP`),
+          gt(mcpOAuthGrants.expires, sql`clock_timestamp()`),
         ),
       )
       .returning({
@@ -65,9 +65,13 @@ export async function exchangeMcpOAuthGrant(input: {
       hash: digest(accessToken),
       clientId: input.clientId,
       resource: input.resource,
-      expires: sql`CURRENT_TIMESTAMP + ${tokenLifetime}::integer * INTERVAL '1 second'`,
+      expires: sql`clock_timestamp() + ${MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS}::integer * INTERVAL '1 second'`,
     });
-    return { accessToken, expiresIn: tokenLifetime, scopes: grant.scopes };
+    return {
+      accessToken,
+      expiresIn: MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS,
+      scopes: grant.scopes,
+    };
   });
 }
 

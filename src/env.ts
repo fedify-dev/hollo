@@ -81,6 +81,25 @@ export const HANDLE_HOST = handleHostSet ? rawHandleHost : undefined;
 export const WEB_ORIGIN = normalizedWebOrigin;
 // oxlint-disable-next-line typescript/dot-notation
 export const MCP_ENABLED = process.env["MCP"] === "true";
+function positiveIntegerEnv(
+  name: string,
+  defaultValue: number,
+  maximum: number,
+): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return defaultValue;
+  const value = Number(raw);
+  if (!/^\d+$/.test(raw) || value < 1 || value > maximum) {
+    throw new Error(`${name} must be an integer between 1 and ${maximum}.`);
+  }
+  return value;
+}
+
+export const MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS = positiveIntegerEnv(
+  "MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS",
+  3600,
+  2_147_483_647,
+);
 export const FEDIFY_ORIGIN =
   HANDLE_HOST != null && WEB_ORIGIN != null
     ? { handleHost: HANDLE_HOST, webOrigin: WEB_ORIGIN }

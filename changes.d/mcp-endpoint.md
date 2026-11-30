@@ -3,6 +3,7 @@ links:
   '#707': https://github.com/fedify-dev/hollo/issues/707
   '#708': https://github.com/fedify-dev/hollo/pull/708
   '#711': https://github.com/fedify-dev/hollo/pull/711
+  '#712': https://github.com/fedify-dev/hollo/pull/712
 ---
  -  Added an opt-in Model Context Protocol (MCP) endpoint at `/mcp`.  Set
     `MCP=true` to enable it and open **MCP** in the dashboard to issue or
@@ -15,4 +16,7 @@ links:
     and open direct messages by URL.  A separate permission lets clients read
     stored replies and ancestors when opening a direct message thread.  The
     tools cannot post, follow, or take
-    other actions as you.  [[#707], [#708], [#711]]
+    other actions as you.  [[#707], [#708], [#711], [#712]]
+
+    Set `MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS` to change the default
+    one-hour lifetime of new MCP OAuth access tokens.

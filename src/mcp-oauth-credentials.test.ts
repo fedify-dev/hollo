@@ -1,15 +1,23 @@
 import { createHash } from "node:crypto";
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { sql } from "drizzle-orm";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanDatabase } from "../tests/helpers";
 import { createAccount } from "../tests/helpers/oauth";
+import { db } from "./db";
 import {
   authenticateMcpOAuthToken,
   exchangeMcpOAuthGrant,
   issueMcpOAuthGrant,
   revokeMcpOAuthToken,
 } from "./mcp-oauth-credentials";
+import { mcpOAuthTokens } from "./schema";
+
+vi.mock("./env", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./env")>()),
+  MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS: 120,
+}));
 
 const resource = new URL("https://hollo.test/mcp");
 const verifier = "a".repeat(43);
@@ -46,12 +54,27 @@ describe("MCP OAuth credential storage", () => {
       expect(await exchangeMcpOAuthGrant({ ...input, ...override })).toBeNull();
     }
 
+    const databaseSeconds = async () => {
+      const [row] = await db.execute<{ seconds: number }>(
+        sql`SELECT extract(epoch FROM clock_timestamp())::double precision AS seconds`,
+      );
+      return row.seconds;
+    };
+    const beforeExchange = await databaseSeconds();
     const results = await Promise.all([
       exchangeMcpOAuthGrant(input),
       exchangeMcpOAuthGrant(input),
     ]);
     expect(results.filter((result) => result != null)).toHaveLength(1);
     const issued = results.find((result) => result != null)!;
+    expect(issued.expiresIn).toBe(120);
+    const [stored] = await db
+      .select({ expires: mcpOAuthTokens.expires })
+      .from(mcpOAuthTokens);
+    const issuedAt = stored.expires.getTime() / 1000 - issued.expiresIn;
+    // PostgreSQL can store a fraction of a millisecond that JavaScript truncates.
+    expect(issuedAt).toBeGreaterThanOrEqual(beforeExchange - 0.001);
+    expect(issuedAt).toBeLessThanOrEqual(await databaseSeconds());
     const request = new Request(resource, {
       headers: { Authorization: `Bearer ${issued.accessToken}` },
     });

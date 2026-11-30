@@ -13,6 +13,7 @@ services:
       LOG_LEVEL: "${LOG_LEVEL}"
       BEHIND_PROXY: "${BEHIND_PROXY}"
       MCP: "${MCP:-false}"
+      MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS: "${MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS:-3600}"
       # REMOTE_REPLIES_SCRAPE_MAX_REQUESTS: "200"
       # GUKHANMUN: "ko,ko-*"
       # GUKHANMUN_DICTS: "loanwords,opendict:general,opendict:dialect,stdict"

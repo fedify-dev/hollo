@@ -50,9 +50,11 @@ Clients must request one or more supported scopes and no unknown scopes.
 They must supply the exact `/mcp`
 URL as `resource` in both the authorization and token requests. Hollo does not
 support Dynamic Client Registration. OAuth access tokens expire after one hour
-and there are no refresh tokens, so clients must authorize again. Clients can
-revoke their tokens through the OAuth issuer; the dashboard manages only manual
-tokens. Use a manual token if your client cannot meet these requirements.
+by default. Set `MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS` to change the lifetime.
+Hollo does not issue refresh tokens, so clients must authorize again after
+expiry. Clients can revoke their tokens through the OAuth issuer; the dashboard
+manages only manual tokens. Use a manual token if your client cannot meet these
+requirements.
 
 [Client ID Metadata Document]: https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/
 
