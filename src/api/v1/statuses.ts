@@ -915,6 +915,7 @@ app.post(
           accountId: owner.id,
           applicationId: token.applicationId,
           replyTargetId: null,
+          inReplyToIri: null,
           quoteTargetId: null,
           sharingId: originalPostId,
           visibility,

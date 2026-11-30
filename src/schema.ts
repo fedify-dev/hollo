@@ -18,6 +18,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
@@ -433,6 +434,7 @@ export const posts = pgTable(
     replyTargetId: uuid("reply_target_id")
       .$type<Uuid>()
       .references((): AnyPgColumn => posts.id, { onDelete: "set null" }),
+    inReplyToIri: text("in_reply_to_iri"),
     sharingId: uuid("sharing_id")
       .$type<Uuid>()
       .references((): AnyPgColumn => posts.id, { onDelete: "cascade" }),
@@ -466,6 +468,7 @@ export const posts = pgTable(
       .default(currentTimestamp),
   },
   (table) => [
+    uniqueIndex("posts_id_iri_idx").on(table.id, table.iri),
     unique("posts_id_actor_id_unique").on(table.id, table.accountId),
     unique().on(table.pollId),
     unique().on(table.accountId, table.sharingId),

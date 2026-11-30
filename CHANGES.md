@@ -6,6 +6,12 @@ Version 0.8.19
 
 To be released.
 
+ -  Keep replies with an unavailable parent classified as replies when the
+    parent IRI is known. [[#713], [#714]]
+
+[#713]: https://github.com/fedify-dev/hollo/issues/713
+[#714]: https://github.com/fedify-dev/hollo/pull/714
+
 
 Version 0.8.18
 --------------

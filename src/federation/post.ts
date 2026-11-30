@@ -571,6 +571,7 @@ export async function persistSharingPost(
       accountId: account.id,
       applicationId: null,
       replyTargetId: null,
+      inReplyToIri: null,
       sharingId: originalPost.id,
       quoteTargetId: null,
       visibility: announce.toIds

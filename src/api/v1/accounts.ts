@@ -44,6 +44,7 @@ import {
   tokenRequired,
   type Variables,
 } from "../../oauth/middleware";
+import { isTopLevelPost } from "../../post-replies";
 import {
   type Account,
   type AccountOwner,
@@ -667,9 +668,7 @@ app.get(
                 .where(eq(pinnedPosts.accountId, id)),
             )
           : undefined,
-        query.exclude_replies === "true"
-          ? isNull(posts.replyTargetId)
-          : undefined,
+        query.exclude_replies === "true" ? isTopLevelPost() : undefined,
         query.only_media === "true"
           ? inArray(posts.id, db.select({ id: media.postId }).from(media))
           : undefined,

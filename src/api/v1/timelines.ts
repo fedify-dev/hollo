@@ -5,6 +5,7 @@ import {
   eq,
   gt,
   inArray,
+  isNotNull,
   isNull,
   lt,
   lte,
@@ -28,6 +29,7 @@ import {
   tokenRequired,
   type Variables,
 } from "../../oauth/middleware";
+import { isTopLevelPost } from "../../post-replies";
 import {
   accountOwners,
   blocks,
@@ -213,6 +215,17 @@ app.get(
       );
     }
     const query = c.req.valid("query");
+    const mentionsOwner = inArray(
+      posts.id,
+      db
+        .select({ id: mentions.postId })
+        .from(mentions)
+        .where(eq(mentions.accountId, owner.id)),
+    );
+    const eligibleUnlinkedReply = or(
+      eq(posts.accountId, owner.id),
+      and(ne(posts.visibility, "private"), mentionsOwner),
+    );
     let timeline: Parameters<typeof serializePost>[0][];
     if (TIMELINE_INBOXES) {
       timeline = await db.query.posts.findMany({
@@ -222,9 +235,15 @@ app.get(
             db
               .select({ id: timelinePosts.postId })
               .from(timelinePosts)
+              .innerJoin(posts, eq(timelinePosts.postId, posts.id))
               .where(
                 and(
                   eq(timelinePosts.accountId, owner.id),
+                  or(
+                    isNull(posts.inReplyToIri),
+                    isNotNull(posts.replyTargetId),
+                    eligibleUnlinkedReply,
+                  ),
                   query.max_id == null
                     ? undefined
                     : lt(timelinePosts.postId, query.max_id),
@@ -349,16 +368,7 @@ app.get(
                   .where(eq(lists.exclusive, true)),
               ),
             ),
-            and(
-              ne(posts.visibility, "private"),
-              inArray(
-                posts.id,
-                db
-                  .select({ id: mentions.postId })
-                  .from(mentions)
-                  .where(eq(mentions.accountId, owner.id)),
-              ),
-            ),
+            and(ne(posts.visibility, "private"), mentionsOwner),
             owner.followedTags.length < 1
               ? undefined
               : and(
@@ -370,7 +380,8 @@ app.get(
                 ),
           ),
           or(
-            isNull(posts.replyTargetId),
+            isTopLevelPost(),
+            and(isNull(posts.replyTargetId), eligibleUnlinkedReply),
             inArray(
               posts.replyTargetId,
               db
@@ -517,9 +528,14 @@ app.get(
             db
               .select({ id: listPosts.postId })
               .from(listPosts)
+              .innerJoin(posts, eq(listPosts.postId, posts.id))
               .where(
                 and(
                   eq(listPosts.listId, list.id),
+                  or(
+                    isNull(posts.inReplyToIri),
+                    isNotNull(posts.replyTargetId),
+                  ),
                   query.max_id == null
                     ? undefined
                     : lt(listPosts.postId, query.max_id),
@@ -635,7 +651,7 @@ app.get(
               .where(eq(listMembers.listId, list.id)),
           ),
           or(
-            isNull(posts.replyTargetId),
+            isTopLevelPost(),
             list.repliesPolicy === "none"
               ? undefined
               : inArray(

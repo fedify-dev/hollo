@@ -11,6 +11,7 @@ import {
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import type { PostgresJsQueryResultHKT } from "drizzle-orm/postgres-js";
 
+import { isReply } from "../post-replies";
 import type {
   Account,
   AccountOwner,
@@ -127,6 +128,12 @@ export function shouldIncludePostInTimeline(
 ): boolean {
   if (post.accountId === owner.id) return true;
   if (shouldExcludePostFromTimeline(post, owner)) return false;
+  if (post.replyTargetId == null && isReply(post)) {
+    return (
+      post.visibility !== "private" &&
+      post.mentions.some((mention) => mention.accountId === owner.id)
+    );
+  }
   for (const mention of post.mentions) {
     if (mention.accountId === owner.id) return true;
   }
@@ -185,6 +192,7 @@ export function shouldIncludePostInList(
 ): boolean {
   if (shouldExcludePostFromTimeline(post, list.accountOwner)) return false;
   if (!list.members.some((m) => m.accountId === post.accountId)) return false;
+  if (post.replyTargetId == null && isReply(post)) return false;
   if (post.replyTarget != null) {
     const originalAuthorId = post.replyTarget.accountId;
     if (list.repliesPolicy === "followed") {

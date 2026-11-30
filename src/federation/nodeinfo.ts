@@ -1,15 +1,8 @@
-import {
-  count,
-  countDistinct,
-  eq,
-  gt,
-  isNotNull,
-  isNull,
-  sql,
-} from "drizzle-orm";
+import { count, countDistinct, eq, gt, sql } from "drizzle-orm";
 
 import metadata from "../../package.json" with { type: "json" };
 import { db } from "../db";
+import { isReplyPost, isTopLevelPost } from "../post-replies";
 import { accountOwners, posts } from "../schema";
 import { federation } from "./federation";
 
@@ -29,12 +22,12 @@ federation.setNodeInfoDispatcher("/nodeinfo/2.1", async (_ctx) => {
     .select({ localPosts: count(posts.id) })
     .from(posts)
     .innerJoin(accountOwners, eq(posts.accountId, accountOwners.id))
-    .where(isNull(posts.replyTargetId));
+    .where(isTopLevelPost());
   const [{ localComments }] = await db
     .select({ localComments: count(posts.id) })
     .from(posts)
     .innerJoin(accountOwners, eq(posts.accountId, accountOwners.id))
-    .where(isNotNull(posts.replyTargetId));
+    .where(isReplyPost());
   return {
     software: {
       name: "hollo",

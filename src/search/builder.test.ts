@@ -213,7 +213,7 @@ describe("buildSearchFilter", () => {
 
   describe("is:reply operator", () => {
     it("finds posts that are replies", async () => {
-      expect.assertions(2);
+      expect.assertions(3);
 
       const accountId = await createTestAccount();
       const originalPostId = await createTestPost(accountId);
@@ -221,7 +221,12 @@ describe("buildSearchFilter", () => {
         replyTargetId: originalPostId,
       });
 
+      const unlinkedReplyId = await createTestPost(accountId, {
+        inReplyToIri: "https://remote.test/missing-parent",
+      });
+
       const results = await searchPosts("is:reply");
+      expect(results).toContain(unlinkedReplyId);
       expect(results).toContain(replyPostId);
       expect(results).not.toContain(originalPostId);
     });
