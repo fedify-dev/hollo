@@ -357,6 +357,7 @@ describe("MCP read-only tools", () => {
     const root = uuidv7();
     const reply = uuidv7();
     const dmUrl = `${origin}/posts/dm-root`;
+    const replyHtml = "<p>Direct reply being rendered</p>";
     await db.insert(posts).values([
       {
         id: root,
@@ -372,6 +373,7 @@ describe("MCP read-only tools", () => {
         type: "Note",
         visibility: "direct",
         iri: `${origin}/posts/dm-reply`,
+        contentHtml: replyHtml,
         published,
         replyTargetId: root,
       },
@@ -396,23 +398,34 @@ describe("MCP read-only tools", () => {
       },
     });
 
-    let calls = 0;
-    const narrowed = appFor(async (request, resource, database) => {
-      const auth = await authenticateManualMcpToken(
-        request,
-        resource,
-        database,
-      );
-      if (auth == null || ++calls < 4) return auth;
-      return {
-        ...auth,
-        scopes: auth.scopes.filter((scope) => scope !== "mcp:direct-thread"),
-      };
-    });
-    const denied = await thread(narrowed, token.secret);
-    expect(denied).toMatchObject({ isError: true });
-    expect(denied.structuredContent).toBeUndefined();
-    expect(JSON.stringify(denied)).not.toContain(reply);
+    const extract = vi.spyOn(html, "extractText");
+    try {
+      let recheckedAfterRendering = false;
+      const narrowed = appFor(async (request, resource, database) => {
+        const auth = await authenticateManualMcpToken(
+          request,
+          resource,
+          database,
+        );
+        if (
+          auth == null ||
+          !extract.mock.calls.some(([value]) => value === replyHtml)
+        )
+          return auth;
+        recheckedAfterRendering = true;
+        return {
+          ...auth,
+          scopes: auth.scopes.filter((scope) => scope !== "mcp:direct-thread"),
+        };
+      });
+      const denied = await thread(narrowed, token.secret);
+      expect(recheckedAfterRendering).toBe(true);
+      expect(denied).toMatchObject({ isError: true });
+      expect(denied.structuredContent).toBeUndefined();
+      expect(JSON.stringify(denied)).not.toContain(reply);
+    } finally {
+      extract.mockRestore();
+    }
   });
 
   it("rechecks the real credential after transport authentication", async () => {
