@@ -24,6 +24,7 @@ import {
   Update,
   Video,
 } from "@fedify/vocab";
+import { FetchError } from "@fedify/vocab-runtime";
 import { getLogger } from "@logtape/logtape";
 import {
   and,
@@ -96,6 +97,42 @@ export function isPost(object?: vocab.Object | Link | null): object is ASPost {
   );
 }
 
+export function getNonBlankPostContent(object: ASPost) {
+  return object.contents.find((content) => content.toString().trim() !== "");
+}
+
+async function getOptionalReplyTarget(
+  object: ASPost,
+  parentIri: string,
+  loader: vocab.DocumentLoader,
+  options: PersistAccountOptions,
+) {
+  let unavailable: FetchError | undefined;
+  try {
+    return await object.getReplyTarget({
+      ...options,
+      documentLoader: async (url, loaderOptions) => {
+        try {
+          return await loader(url, loaderOptions);
+        } catch (error) {
+          if (
+            url === parentIri &&
+            error instanceof FetchError &&
+            error.response != null &&
+            [401, 403, 404, 410].includes(error.response.status)
+          ) {
+            unavailable = error;
+          }
+          throw error;
+        }
+      },
+    });
+  } catch (error) {
+    if (unavailable != null && error === unavailable) return null;
+    throw error;
+  }
+}
+
 export async function persistPost(
   db: PgDatabase<
     PostgresJsQueryResultHKT,
@@ -108,6 +145,7 @@ export async function persistPost(
     account?: Account & { owner: AccountOwner | null };
     enqueueRemoteReplies?: boolean;
     replyTarget?: Post;
+    replyTargetFailure?: "direct-inbox" | "inbox-ancestor";
   } = {},
 ): Promise<
   | (Post & {
@@ -126,6 +164,7 @@ export async function persistPost(
   if (existingPost != null && existingPost.account.owner != null) {
     return existingPost;
   }
+  const { replyTargetFailure, ...lookupOptions } = options;
   const actor = await object.getAttribution(options);
   logger.debug("Fetched actor: {actor}", { actor });
   if (!isActor(actor)) return null;
@@ -133,11 +172,23 @@ export async function persistPost(
     options?.account != null && options.account.iri === actor.id?.href
       ? options.account
       : await persistAccount(db, actor, baseUrl, {
-          ...options,
+          ...lookupOptions,
           skipUpdate: true,
         });
   logger.debug("Persisted account: {account}", { account });
   if (account == null) return null;
+  const to = new Set(object.toIds.map((url) => url.href));
+  const cc = new Set(object.ccIds.map((url) => url.href));
+  const visibility = to.has(vocab.PUBLIC_COLLECTION.href)
+    ? "public"
+    : cc.has(vocab.PUBLIC_COLLECTION.href)
+      ? "unlisted"
+      : account.followersUrl != null && to.has(account.followersUrl)
+        ? "private"
+        : "direct";
+  const tolerateMissingParent =
+    replyTargetFailure === "inbox-ancestor" ||
+    (replyTargetFailure === "direct-inbox" && visibility === "direct");
   const declaredParentIri = object.replyTargetId?.href ?? null;
   let replyTargetObj: Post | null = null;
   if (declaredParentIri != null) {
@@ -149,10 +200,21 @@ export async function persistPost(
           where: eq(posts.iri, declaredParentIri),
         })) ?? null;
       if (replyTargetObj == null) {
-        const replyTarget = await object.getReplyTarget(options);
+        const replyTarget =
+          tolerateMissingParent && options.documentLoader != null
+            ? await getOptionalReplyTarget(
+                object,
+                declaredParentIri,
+                options.documentLoader,
+                options,
+              )
+            : await object.getReplyTarget(options);
         if (isPost(replyTarget)) {
           replyTargetObj = await persistPost(db, replyTarget, baseUrl, {
             ...options,
+            replyTargetFailure: tolerateMissingParent
+              ? "inbox-ancestor"
+              : undefined,
             skipUpdate: true,
           });
         }
@@ -207,6 +269,7 @@ export async function persistPost(
       if (isPost(quoteTarget)) {
         const quoteTargetObj = await persistPost(db, quoteTarget, baseUrl, {
           ...options,
+          replyTargetFailure: undefined,
           skipUpdate: true,
         });
         logger.debug("Persisted the quote target: {quoteTarget}", {
@@ -216,15 +279,12 @@ export async function persistPost(
       }
     }
   }
-  const to = new Set(object.toIds.map((url) => url.href));
-  const cc = new Set(object.ccIds.map((url) => url.href));
   const repliesIri = object.repliesId;
   const shares = await object.getShares(options);
   const likes = await object.getLikes(options);
+  const content = getNonBlankPostContent(object) ?? object.content;
   const previewLink =
-    object.content == null
-      ? null
-      : await extractPreviewLink(object.content.toString());
+    content == null ? null : await extractPreviewLink(content.toString());
   const previewCard =
     previewLink == null ? null : await fetchPreviewCard(previewLink);
   const published = toDate(object.published);
@@ -240,18 +300,12 @@ export async function persistPost(
     applicationId: null,
     sharingId: null,
     quoteTargetId,
-    visibility: to.has(vocab.PUBLIC_COLLECTION.href)
-      ? "public"
-      : cc.has(vocab.PUBLIC_COLLECTION.href)
-        ? "unlisted"
-        : account.followersUrl != null && to.has(account.followersUrl)
-          ? "private"
-          : "direct",
+    visibility,
     summary: object.summary?.toString(),
-    contentHtml: object.content?.toString(),
+    contentHtml: content?.toString(),
     language:
-      object.content instanceof LanguageString
-        ? object.content.locale.toString()
+      content instanceof LanguageString
+        ? content.locale.toString()
         : object.summary instanceof LanguageString
           ? object.summary.locale.toString()
           : null,
@@ -277,7 +331,9 @@ export async function persistPost(
     }
     const postValues = {
       ...values,
-      replyTargetId: parentId,
+      replyTargetId: tolerateMissingParent
+        ? (replyTargetObj?.id ?? null)
+        : parentId,
       inReplyToIri: replyTargetObj?.iri ?? declaredParentIri,
     };
     const [written] = await writer
@@ -384,7 +440,7 @@ export async function persistPost(
         db,
         tag.href.href,
         baseUrl,
-        options,
+        lookupOptions,
       );
       if (account == null) continue;
       const result = await db
@@ -650,6 +706,11 @@ export async function persistPollVote(
   if (post == null) return null;
   const poll = post.poll;
   if (poll == null) return null;
+  const optionTitle = object.name.toString();
+  const option = poll.options.find(
+    (candidate) => candidate.title === optionTitle,
+  );
+  if (option == null) return null;
   const voter = await persistAccountByIri(
     db,
     object.attributionId.href,
@@ -686,14 +747,12 @@ export async function persistPollVote(
         .where(eq(polls.id, poll.id));
     }
   }
-  const optionTitle = object.name.toString();
-  const optionIndex = poll.options.findIndex((o) => o.title === optionTitle);
   const votes = await db
     .insert(pollVotes)
     .values({
       accountId: voter.id,
       pollId: poll.id,
-      optionIndex,
+      optionIndex: option.index,
     })
     .returning();
   if (votes.length < 1) return null;

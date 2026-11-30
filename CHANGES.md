@@ -6,9 +6,10 @@ Version 0.8.19
 
 To be released.
 
- -  Keep replies with an unavailable parent classified as replies when the
-    parent IRI is known. Store the parent IRI alongside the local link when
-    saving a reply. [[#713], [#714]]
+ -  Save incoming direct replies and notify local mentions when the parent
+    cannot be retrieved. Keep the parent IRI for reply filters, and store
+    named replies with a body even when their title matches a poll choice.
+    [[#713], [#714]]
 
 [#713]: https://github.com/fedify-dev/hollo/issues/713
 [#714]: https://github.com/fedify-dev/hollo/pull/714

@@ -1,12 +1,27 @@
-import type { InboxContext } from "@fedify/fedify";
+import {
+  createFederation,
+  generateCryptoKeyPair,
+  type InboxContext,
+  MemoryKvStore,
+  signRequest,
+} from "@fedify/fedify";
 import {
   Announce,
+  Create,
+  CryptographicKey,
+  Mention,
   Note,
   Person,
   PUBLIC_COLLECTION,
   type RemoteDocument,
   Tombstone,
+  Update,
 } from "@fedify/vocab";
+import {
+  FetchError,
+  LanguageString,
+  preloadedContexts,
+} from "@fedify/vocab-runtime";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,6 +32,10 @@ import {
   accounts,
   follows,
   instances,
+  notifications,
+  pollOptions,
+  polls,
+  pollVotes,
   posts,
   timelinePosts,
   listMembers,
@@ -25,7 +44,7 @@ import {
   mutes,
 } from "../schema";
 import type { Uuid } from "../uuid";
-import { onPostShared } from "./inbox";
+import { onCreated, onPostShared, onPostUpdated } from "./inbox";
 import { persistPost, persistSharingPost } from "./post";
 
 async function seedRemoteAccount(username: string) {
@@ -667,5 +686,440 @@ describe("persistPost", () => {
     const jobs = await db.query.remoteReplyScrapeJobs.findMany();
     expect(post?.repliesCount).toBe(3);
     expect(jobs.map((job) => job.repliesIri)).toEqual([repliesIri]);
+  });
+});
+
+describe("incoming replies and votes", () => {
+  beforeEach(cleanDatabase);
+
+  async function createReply(
+    options: {
+      status?: number;
+      visibility?: "public" | "unlisted" | "private";
+    } = {},
+  ) {
+    const recipient = await createAccount();
+    const recipientIri = new URL("https://hollo.test/@hollo");
+    const author = await seedRemoteAccount("reply-author");
+    const parent = new URL("https://third.test/notes/private");
+    const note = new Note({
+      id: new URL("https://remote.test/notes/reply"),
+      attribution: createPerson(author),
+      name: "Named reply",
+      content: "Reply body",
+      replyTarget: parent,
+      to:
+        options.visibility === "public"
+          ? PUBLIC_COLLECTION
+          : options.visibility === "private"
+            ? new URL(author.followersUrl!)
+            : recipientIri,
+      cc: options.visibility === "unlisted" ? PUBLIC_COLLECTION : null,
+      tags: [new Mention({ name: "@hollo@hollo.test", href: recipientIri })],
+    });
+    const create = new Create({
+      id: new URL("https://remote.test/activities/reply"),
+      actor: new URL(author.iri),
+      object: note,
+    });
+    const documentLoader = vi.fn(async (url: string) => {
+      if (url !== parent.href) throw new Error(`Unexpected fetch: ${url}`);
+      throw new FetchError(
+        url,
+        "Parent fetch failed",
+        new Response(null, { status: options.status ?? 404 }),
+      );
+    });
+    const ctx = { ...createCtx().ctx, documentLoader };
+    return { ctx, create, note, parent, recipient };
+  }
+
+  it.each([401, 403, 404, 410])(
+    "saves and notifies a direct reply when fetching the parent returns %i",
+    async (status) => {
+      const { ctx, create, note, parent, recipient } = await createReply({
+        status,
+      });
+
+      await onCreated(ctx, create);
+      await onCreated(ctx, create);
+
+      const reply = await db.query.posts.findFirst({
+        where: eq(posts.iri, note.id!.href),
+      });
+      expect(reply).toMatchObject({
+        visibility: "direct",
+        replyTargetId: null,
+        inReplyToIri: parent.href,
+      });
+      expect(
+        await db.query.notifications.findMany({
+          where: and(
+            eq(notifications.accountOwnerId, recipient.id),
+            eq(notifications.type, "mention"),
+          ),
+        }),
+      ).toEqual([expect.objectContaining({ targetPostId: reply?.id })]);
+    },
+  );
+
+  it.each([
+    { status: 429 },
+    { status: 503 },
+    { visibility: "public" },
+    { visibility: "unlisted" },
+    { visibility: "private" },
+  ] as const)(
+    "propagates parent errors outside the direct unavailable-parent policy (%j)",
+    async (options) => {
+      const { ctx, create, note } = await createReply(options);
+      await expect(onCreated(ctx, create)).rejects.toBeInstanceOf(FetchError);
+      expect(
+        await db.query.posts.findFirst({ where: eq(posts.iri, note.id!.href) }),
+      ).toBeUndefined();
+    },
+  );
+
+  it("preserves the normal parent error when the Create actor differs", async () => {
+    const { ctx, create, note } = await createReply();
+    const otherActor = new URL("https://remote.test/@other-actor");
+    await expect(
+      onCreated(ctx, create.clone({ actor: otherActor })),
+    ).rejects.toBeInstanceOf(FetchError);
+    expect(
+      await db.query.posts.findFirst({ where: eq(posts.iri, note.id!.href) }),
+    ).toBeUndefined();
+  });
+
+  it("preserves the normal parent error when an Update has no stored post", async () => {
+    const { ctx, create, note } = await createReply();
+    const update = new Update({ actor: create.actorId, object: note });
+    await expect(onPostUpdated(ctx, update)).rejects.toBeInstanceOf(FetchError);
+    expect(
+      await db.query.posts.findFirst({ where: eq(posts.iri, note.id!.href) }),
+    ).toBeUndefined();
+  });
+
+  it("links a direct reply to a reachable parent whose own parent is unavailable", async () => {
+    const { ctx, create, note, parent } = await createReply();
+    const parentAuthor = await seedRemoteAccount("parent-author");
+    const ancestor = new URL("https://third.test/notes/ancestor");
+    const parentNote = new Note({
+      id: parent,
+      attribution: createPerson(parentAuthor),
+      content: "Parent body",
+      to: PUBLIC_COLLECTION,
+      replyTarget: ancestor,
+    });
+    const documentLoader = async (url: string): Promise<RemoteDocument> => {
+      if (url === parent.href)
+        return {
+          contextUrl: null,
+          documentUrl: url,
+          document: await parentNote.toJsonLd(),
+        };
+      if (url === parentAuthor.iri)
+        return {
+          contextUrl: null,
+          documentUrl: url,
+          document: await createPerson(parentAuthor).toJsonLd(),
+        };
+      if (url !== ancestor.href) throw new Error(`Unexpected fetch: ${url}`);
+      throw new FetchError(
+        url,
+        "Ancestor fetch failed",
+        new Response(null, { status: 404 }),
+      );
+    };
+    await onCreated({ ...ctx, documentLoader }, create);
+    const savedParent = await db.query.posts.findFirst({
+      where: eq(posts.iri, parent.href),
+    });
+    expect(savedParent).toMatchObject({
+      visibility: "public",
+      replyTargetId: null,
+      inReplyToIri: ancestor.href,
+    });
+    expect(
+      await db.query.posts.findFirst({ where: eq(posts.iri, note.id!.href) }),
+    ).toMatchObject({
+      visibility: "direct",
+      replyTargetId: savedParent?.id,
+      inReplyToIri: parent.href,
+    });
+  });
+
+  it.each(["deleted", "renamed"] as const)(
+    "saves a direct reply if its cached parent is %s before the write",
+    async (change) => {
+      const { ctx, create, note, parent } = await createReply();
+      const parentAuthor = await seedRemoteAccount("parent-author");
+      const parentId = crypto.randomUUID() as Uuid;
+      await db.insert(posts).values({
+        id: parentId,
+        iri: parent.href,
+        accountId: parentAuthor.id,
+        type: "Note",
+        visibility: "direct",
+      });
+      const renamedIri = new URL("https://third.test/notes/renamed").href;
+      const getTags = note.getTags.bind(note);
+      vi.spyOn(note, "getTags").mockImplementation(async function* (options) {
+        if (change === "deleted") {
+          await db.delete(posts).where(eq(posts.id, parentId));
+        } else {
+          await db
+            .update(posts)
+            .set({ iri: renamedIri })
+            .where(eq(posts.id, parentId));
+        }
+        yield* getTags(options);
+      });
+      await onCreated(ctx, create);
+      expect(
+        await db.query.posts.findFirst({ where: eq(posts.iri, note.id!.href) }),
+      ).toMatchObject({
+        replyTargetId: change === "deleted" ? null : parentId,
+        inReplyToIri: change === "deleted" ? parent.href : renamedIri,
+      });
+    },
+  );
+
+  it("updates the parent IRI of an existing direct reply without a second mention", async () => {
+    const { ctx, create, note, recipient } = await createReply();
+    await onCreated(ctx, create);
+    const target = new URL("https://third.test/notes/new-parent");
+    const update = new Update({
+      actor: create.actorId,
+      object: note.clone({ replyTarget: target }),
+    });
+    const documentLoader = async (url: string): Promise<RemoteDocument> => {
+      if (url !== target.href) throw new Error(`Unexpected fetch: ${url}`);
+      throw new FetchError(
+        url,
+        "New parent fetch failed",
+        new Response(null, { status: 404 }),
+      );
+    };
+    await onPostUpdated({ ...ctx, documentLoader }, update);
+    expect(
+      await db.query.posts.findFirst({ where: eq(posts.iri, note.id!.href) }),
+    ).toMatchObject({ replyTargetId: null, inReplyToIri: target.href });
+    expect(
+      await db.query.notifications.findMany({
+        where: and(
+          eq(notifications.accountOwnerId, recipient.id),
+          eq(notifications.type, "mention"),
+        ),
+      }),
+    ).toHaveLength(1);
+  });
+
+  it("preserves the stored parent IRI when a different actor sends an Update", async () => {
+    const { ctx, create, note, parent } = await createReply();
+    await onCreated(ctx, create);
+    const target = new URL("https://third.test/notes/new-parent");
+    const update = new Update({
+      actor: new URL("https://remote.test/@other-actor"),
+      object: note.clone({ replyTarget: target }),
+    });
+    const documentLoader = async (url: string): Promise<RemoteDocument> => {
+      if (url !== target.href) throw new Error(`Unexpected fetch: ${url}`);
+      throw new FetchError(
+        url,
+        "New parent fetch failed",
+        new Response(null, { status: 404 }),
+      );
+    };
+    await expect(
+      onPostUpdated({ ...ctx, documentLoader }, update),
+    ).rejects.toBeInstanceOf(FetchError);
+    expect(
+      await db.query.posts.findFirst({ where: eq(posts.iri, note.id!.href) }),
+    ).toMatchObject({ replyTargetId: null, inReplyToIri: parent.href });
+  });
+
+  it("saves a reply delivered to a signed inbox when the parent is unavailable", async () => {
+    const { create, note, parent, recipient } = await createReply();
+    const authorId = create.actorId!;
+    const keyId = new URL("#main-key", authorId);
+    const keys = await generateCryptoKeyPair();
+    const author = new Person({
+      id: authorId,
+      name: "Reply author",
+      inbox: new URL(`${authorId.href}/inbox`),
+      publicKey: new CryptographicKey({
+        id: keyId,
+        owner: authorId,
+        publicKey: keys.publicKey,
+      }),
+    });
+    const receiver = new URL("https://hollo.test/@hollo");
+    const loadAuthor = async (url: string): Promise<RemoteDocument> => {
+      if (url !== authorId.href && url !== keyId.href)
+        throw new Error(`Unexpected fetch: ${url}`);
+      return {
+        contextUrl: null,
+        documentUrl: authorId.href,
+        document: await author.toJsonLd(),
+      };
+    };
+    const parentLoader = vi.fn(async (url: string): Promise<RemoteDocument> => {
+      if (url !== parent.href) return await loadAuthor(url);
+      throw new FetchError(
+        url,
+        "Parent fetch failed",
+        new Response(null, { status: 404 }),
+      );
+    });
+    const federation = createFederation<void>({
+      kv: new MemoryKvStore(),
+      documentLoaderFactory: () => loadAuthor,
+      contextLoaderFactory: () => async (url) => {
+        const document = preloadedContexts[url];
+        if (document == null) throw new Error(`Unexpected context: ${url}`);
+        return { contextUrl: null, documentUrl: url, document };
+      },
+      authenticatedDocumentLoaderFactory: () => parentLoader,
+    });
+    federation
+      .setActorDispatcher("/@{identifier}", () => new Person({ id: receiver }))
+      .setKeyPairsDispatcher(async () => [await generateCryptoKeyPair()]);
+    federation
+      .setInboxListeners("/@{identifier}/inbox", "/inbox")
+      .on(Create, onCreated);
+
+    const json = await create.toJsonLd();
+    const request = await signRequest(
+      new Request(`${receiver.href}/inbox`, {
+        method: "POST",
+        headers: { "Content-Type": "application/activity+json" },
+        body: JSON.stringify(json),
+      }),
+      keys.privateKey,
+      keyId,
+    );
+    const response = await federation.fetch(request, {
+      contextData: undefined,
+    });
+    expect(response.status, await response.text()).toBe(202);
+    expect(parentLoader.mock.calls.map(([url]) => url)).toContain(parent.href);
+    const reply = await db.query.posts.findFirst({
+      where: eq(posts.iri, note.id!.href),
+    });
+    expect(reply).toMatchObject({
+      inReplyToIri: parent.href,
+      replyTargetId: null,
+    });
+    expect(
+      await db.query.notifications.findMany({
+        where: and(
+          eq(notifications.accountOwnerId, recipient.id),
+          eq(notifications.type, "mention"),
+        ),
+      }),
+    ).toEqual([expect.objectContaining({ targetPostId: reply?.id })]);
+  });
+
+  it("keeps named replies separate from bodyless votes", async () => {
+    const author = await seedRemoteAccount("voter");
+    const pollOwner = await seedRemoteAccount("poll-owner");
+    const pollId = crypto.randomUUID() as Uuid;
+    const pollIri = new URL("https://remote.test/notes/question");
+    await db.insert(polls).values({
+      id: pollId,
+      multiple: false,
+      expires: new Date(Date.now() + 60_000),
+    });
+    await db.insert(pollOptions).values([
+      { pollId, index: 3, title: "Choice" },
+      { pollId, index: 7, title: "Other choice" },
+    ]);
+    await db.insert(posts).values({
+      id: crypto.randomUUID() as Uuid,
+      iri: pollIri.href,
+      type: "Question",
+      accountId: pollOwner.id,
+      pollId,
+      visibility: "public",
+    });
+    const { ctx } = createCtx();
+    const create = (
+      suffix: string,
+      name: string,
+      body?: string | Note["contents"],
+    ) =>
+      new Create({
+        id: new URL(`https://remote.test/activities/${suffix}`),
+        actor: new URL(author.iri),
+        object: new Note({
+          id: new URL(`https://remote.test/notes/${suffix}`),
+          attribution: createPerson(author),
+          name,
+          contents: typeof body === "string" ? [body] : body,
+          replyTarget: pollIri,
+          to: new URL(pollOwner.iri),
+        }),
+      });
+
+    const votes = () =>
+      db.query.pollVotes.findMany({ where: eq(pollVotes.pollId, pollId) });
+    await onCreated(ctx, create("vote", "Choice"));
+    expect(await votes()).toMatchObject([
+      { accountId: author.id, optionIndex: 3 },
+    ]);
+    await onCreated(ctx, create("whitespace-vote", "Other choice", " \t "));
+    expect(await votes()).toMatchObject([
+      { accountId: author.id, optionIndex: 7 },
+    ]);
+    await onCreated(ctx, create("bad-vote", "Unknown option"));
+    await onCreated(
+      ctx,
+      create("reply-to-poll", "Choice", "I have a question"),
+    );
+    await onCreated(ctx, create("markup-reply", "Choice", "<p></p>"));
+    await onCreated(
+      ctx,
+      create("translated-reply", "Choice", [
+        " ",
+        new LanguageString("A translated reply", "ko"),
+      ]),
+    );
+
+    expect(await votes()).toMatchObject([
+      { accountId: author.id, optionIndex: 7 },
+    ]);
+    expect(
+      await db.query.posts.findFirst({
+        where: eq(posts.iri, "https://remote.test/notes/reply-to-poll"),
+      }),
+    ).toMatchObject({
+      contentHtml: "I have a question",
+      inReplyToIri: pollIri.href,
+    });
+    expect(
+      await db.query.posts.findFirst({
+        where: eq(posts.iri, "https://remote.test/notes/bad-vote"),
+      }),
+    ).toBeUndefined();
+    expect(
+      await db.query.posts.findFirst({
+        where: eq(posts.iri, "https://remote.test/notes/whitespace-vote"),
+      }),
+    ).toBeUndefined();
+    expect(
+      await db.query.posts.findFirst({
+        where: eq(posts.iri, "https://remote.test/notes/markup-reply"),
+      }),
+    ).toMatchObject({ inReplyToIri: pollIri.href });
+    expect(
+      await db.query.posts.findFirst({
+        where: eq(posts.iri, "https://remote.test/notes/translated-reply"),
+      }),
+    ).toMatchObject({
+      contentHtml: "A translated reply",
+      language: "ko",
+      inReplyToIri: pollIri.href,
+    });
   });
 });
