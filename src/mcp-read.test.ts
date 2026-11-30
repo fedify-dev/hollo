@@ -475,6 +475,17 @@ describe("Local MCP read services", () => {
         false,
         { direct: true, directThread: true, followers },
       );
+    const legacy = createMcpLocalReads(
+      (iri) => sql`${iri} <> ${postUrl("suppressed")}`,
+      false,
+      { direct: true },
+    );
+    expect(
+      await legacy.getThread(owner.id, postUrl("thread-dm")),
+    ).toMatchObject({
+      replies: [{ id: publicPost }],
+      truncated: false,
+    });
     expect(
       await read(true).getThread(owner.id, postUrl("thread-dm")),
     ).toMatchObject({
