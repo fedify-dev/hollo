@@ -10,6 +10,7 @@ services:
       BEHIND_PROXY: "${BEHIND_PROXY}"
       MCP: "${MCP:-false}"
       MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS: "${MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS:-3600}"
+      MCP_OAUTH_MAX_CONNECTION_TTL_DAYS: "${MCP_OAUTH_MAX_CONNECTION_TTL_DAYS:-90}"
       # REMOTE_REPLIES_SCRAPE_MAX_REQUESTS: "200"
       # GUKHANMUN: "ko,ko-*"
       # GUKHANMUN_DICTS: "loanwords,opendict:general,opendict:dialect,stdict"

@@ -34,6 +34,7 @@ page.get("/", async (c) => {
     .select({
       id: mcpOAuthConnections.id,
       accountOwnerId: mcpOAuthConnections.accountOwnerId,
+      clientId: mcpOAuthConnections.clientId,
       clientName: mcpOAuthConnections.clientName,
       handle: accounts.handle,
       approved: mcpOAuthConnections.approved,
@@ -74,6 +75,8 @@ page.get("/", async (c) => {
                     {connection.clientName}
                   </h2>
                   <p class="break-all text-sm text-neutral-600 dark:text-neutral-400">
+                    Client ID <code>{connection.clientId}</code>
+                    <br />
                     {connection.handle} · {reference}
                   </p>
                   <dl class="grid gap-3 text-sm sm:grid-cols-3">

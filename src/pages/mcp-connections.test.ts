@@ -40,12 +40,13 @@ describe("MCP connection settings", () => {
     const other = await createAccount({ username: "other" });
     const cookie = await getLoginCookie();
     const id = uuidv7();
+    const clientId = "https://client.test/oauth/metadata.json";
     const approved = new Date();
     const expires = new Date(approved.getTime() + 60_000);
     await db.insert(mcpOAuthConnections).values({
       id,
       accountOwnerId: owner.id,
-      clientId: "client",
+      clientId,
       clientName: "<Example client>",
       resource: "https://hollo.test/mcp",
       scopes: ["mcp:read"],
@@ -63,6 +64,7 @@ describe("MCP connection settings", () => {
     const content = await page.text();
     expect(content).toContain("MCP is off.");
     expect(content).toContain("&lt;Example client&gt;");
+    expect(content).toContain(`<code>${clientId}</code>`);
     expect(
       (await app.request("/settings/mcp", { headers: { Cookie: cookie } }))
         .status,

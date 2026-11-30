@@ -48,13 +48,34 @@ The MCP OAuth issuer is `/oauth/mcp`, separate from Hollo's Mastodon-compatible
 OAuth issuer. It supports the authorization code flow with `S256` PKCE.
 Clients must request one or more supported scopes and no unknown scopes.
 They must supply the exact `/mcp`
-URL as `resource` in both the authorization and token requests. Hollo does not
-support Dynamic Client Registration. OAuth access tokens expire after one hour
-by default. Set `MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS` to change the lifetime.
-Hollo does not issue refresh tokens, so clients must authorize again after
-expiry. Clients can revoke their tokens through the OAuth issuer; the dashboard
-manages only manual tokens. Use a manual token if your client cannot meet these
-requirements.
+URL as `resource` in authorization, code exchange, and refresh requests.
+Hollo does not support Dynamic Client Registration.
+
+Hollo issues refresh tokens to preregistered clients and to clients whose
+metadata lists both `authorization_code` and `refresh_token`. A successful
+refresh returns a new refresh token. Store the replacement and use it for
+the next refresh. Reusing a consumed refresh token disconnects that OAuth
+connection, including after a duplicate request or a lost refresh response.
+When disconnecting through the revocation endpoint, send the token and
+client ID. The endpoint uses Hollo's configured MCP resource. It returns
+the same success response for unknown tokens and tokens that belong to
+another public client.
+
+Access tokens last one hour by default. The operator can set
+`MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS`. When authorizing a refreshable
+connection, choose how long it can go without a successful refresh and
+how long it can last from approval. The defaults are 30 and 90 days,
+subject to `MCP_OAUTH_MAX_CONNECTION_TTL_DAYS`. A successful refresh,
+including a refresh in the background, starts a new waiting period
+within the maximum. Existing access-token-only connections need to
+authorize again to receive refresh tokens.
+
+Open **MCP** in the dashboard and follow **Manage OAuth connections** to
+disconnect a refreshable connection and invalidate its access and refresh
+tokens. You can also visit `/settings/mcp/connections` directly while MCP
+is off. Access-only tokens remain valid until they expire or the client
+revokes them through the OAuth issuer. The OAuth endpoints are unavailable
+while MCP is off.
 
 [Client ID Metadata Document]: https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/
 

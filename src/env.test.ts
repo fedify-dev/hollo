@@ -27,3 +27,23 @@ describe("MCP OAuth access token lifetime", () => {
     },
   );
 });
+
+describe("MCP OAuth maximum connection lifetime", () => {
+  const variable = "MCP_OAUTH_MAX_CONNECTION_TTL_DAYS";
+
+  it.each([
+    [undefined, 90],
+    ["7", 7],
+    ["24855", 24_855],
+  ])("sets the maximum for %s", async (value, expected) => {
+    vi.stubEnv(variable, value);
+    expect((await import("./env")).MCP_OAUTH_MAX_CONNECTION_TTL_DAYS).toBe(
+      expected,
+    );
+  });
+
+  it.each(["0", "1.5", "24856"])("rejects %s", async (value) => {
+    vi.stubEnv(variable, value);
+    await expect(import("./env")).rejects.toThrow(variable);
+  });
+});

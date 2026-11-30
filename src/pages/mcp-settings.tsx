@@ -12,7 +12,7 @@ import {
 import { db } from "../db";
 import { WEB_ORIGIN } from "../env";
 import { loginRequired } from "../login";
-import { mcpRedirectUri } from "../mcp-client-metadata";
+import { mcpClientName, mcpRedirectUri } from "../mcp-client-metadata";
 import {
   issueManualMcpToken,
   listManualMcpTokens,
@@ -29,6 +29,7 @@ import {
 } from "../mcp-permissions";
 import { mcpOAuthClients } from "../schema";
 import { isUuid, uuid, uuidv7 } from "../uuid";
+import { mcpConnectionsPath } from "./mcp-connections";
 
 const path = "/settings/mcp";
 const formClass =
@@ -48,7 +49,7 @@ const formSchema = manualMcpTokenFields.extend({
   lifetimeDays: z.coerce.number().int().min(1).max(365),
 });
 const clientFormSchema = z.object({
-  name: z.string().trim().min(1).max(128),
+  name: mcpClientName,
   redirectUri: z.string().trim().pipe(mcpRedirectUri),
 });
 
@@ -72,6 +73,9 @@ async function renderSettings(c: Context, retry?: z.output<typeof formSchema>) {
     <DashboardLayout title="Hollo: MCP" selectedMenu="mcp">
       <div class="space-y-6">
         <h1 class="text-2xl font-semibold">MCP</h1>
+        <a class="underline" href={mcpConnectionsPath}>
+          Manage OAuth connections
+        </a>
         <div class="space-y-2">
           <TextField
             id="mcp-url"

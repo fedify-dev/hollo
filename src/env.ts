@@ -100,6 +100,11 @@ export const MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS = positiveIntegerEnv(
   3600,
   2_147_483_647,
 );
+export const MCP_OAUTH_MAX_CONNECTION_TTL_DAYS = positiveIntegerEnv(
+  "MCP_OAUTH_MAX_CONNECTION_TTL_DAYS",
+  90,
+  24_855,
+);
 export const FEDIFY_ORIGIN =
   HANDLE_HOST != null && WEB_ORIGIN != null
     ? { handleHost: HANDLE_HOST, webOrigin: WEB_ORIGIN }

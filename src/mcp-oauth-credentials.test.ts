@@ -17,6 +17,7 @@ import {
 } from "./mcp-oauth-credentials";
 import {
   mcpOAuthConnections,
+  mcpOAuthGrants,
   mcpOAuthRefreshTokens,
   mcpOAuthTokens,
 } from "./schema";
@@ -106,7 +107,7 @@ describe("MCP OAuth credential storage", () => {
 describe("MCP OAuth connections", () => {
   beforeEach(cleanDatabase);
 
-  async function connect(idleDays = 30, maximumDays = 90) {
+  async function approve(idleDays: number, maximumDays: number) {
     const owner = await createAccount();
     const code = await issueMcpOAuthGrant({
       accountOwnerId: owner.id,
@@ -117,12 +118,20 @@ describe("MCP OAuth connections", () => {
       scopes: ["mcp:read", "mcp:direct", "mcp:direct-thread"],
       connectionPolicy: { idleDays, maximumDays, clientName: "MCP client" },
     });
-    const tokens = await exchangeMcpOAuthGrant({
+    return { owner, code };
+  }
+
+  const exchange = (code: string) =>
+    exchangeMcpOAuthGrant({
       code,
       verifier,
       clientId,
       resource: resource.href,
     });
+
+  async function connect(idleDays = 30, maximumDays = 90) {
+    const { owner, code } = await approve(idleDays, maximumDays);
+    const tokens = await exchange(code);
     expect(tokens?.refreshToken).toBeDefined();
     const [connection] = await db.select().from(mcpOAuthConnections);
     return { owner, code, connection, tokens: tokens! };
@@ -144,6 +153,28 @@ describe("MCP OAuth connections", () => {
       new Request(resource, { headers: { Authorization: `Bearer ${token}` } }),
       resource,
     );
+
+  it("starts both connection deadlines at approval even when code redemption is delayed", async () => {
+    const { code } = await approve(7, 30);
+    const [grant] = await db
+      .update(mcpOAuthGrants)
+      .set({
+        approved: sql`clock_timestamp() - interval '4 minutes'`,
+        expires: sql`clock_timestamp() + interval '1 minute'`,
+      })
+      .returning({ approved: mcpOAuthGrants.approved });
+    expect(await exchange(code)).toMatchObject({
+      refreshToken: expect.any(String),
+    });
+    const [connection] = await db.select().from(mcpOAuthConnections);
+    const dayMilliseconds = 86_400_000;
+    const approved = grant.approved!.getTime();
+    expect(connection.approved.getTime()).toBe(approved);
+    expect(connection.expires.getTime()).toBe(approved + 7 * dayMilliseconds);
+    expect(connection.absoluteExpires.getTime()).toBe(
+      approved + 30 * dayMilliseconds,
+    );
+  });
 
   it("rotates before the deadline and preserves the original grant when narrowing one access token", async () => {
     const { tokens, connection, owner } = await connect();

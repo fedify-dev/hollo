@@ -4,13 +4,15 @@ import { csrf } from "hono/csrf";
 import { z } from "zod";
 
 import { DashboardLayout } from "./components/DashboardLayout";
-import { CheckboxField, SubmitButton } from "./components/forms";
+import { CheckboxField, SubmitButton, TextField } from "./components/forms";
 import { db } from "./db";
+import { MCP_OAUTH_MAX_CONNECTION_TTL_DAYS } from "./env";
 import { loginRequired } from "./login";
 import { loadMcpClientMetadata, mcpRedirectUri } from "./mcp-client-metadata";
 import {
   exchangeMcpOAuthGrant,
   issueMcpOAuthGrant,
+  refreshMcpOAuthToken,
   revokeMcpOAuthToken,
 } from "./mcp-oauth-credentials";
 import {
@@ -34,8 +36,14 @@ const scopeSchema = z
   .transform((value) => [...new Set(value.split(" "))])
   .pipe(z.array(z.enum(mcpSupportedScopes)).min(1));
 
+const clientIdSchema = z
+  .string()
+  .min(1)
+  .max(2048)
+  .refine((clientId) => !clientId.includes("\0"));
+
 const authorizationTargetSchema = z.object({
-  client_id: z.string().min(1).max(2048),
+  client_id: clientIdSchema,
   redirect_uri: mcpRedirectUri.optional(),
   state: z.string().max(1024).optional(),
 });
@@ -50,15 +58,56 @@ const authorizationSchema = z.object({
 
 const tokenSchema = z.object({
   grant_type: z.literal("authorization_code"),
-  client_id: z.string().min(1).max(2048),
+  client_id: clientIdSchema,
   redirect_uri: mcpRedirectUri.optional(),
   resource: z.url().max(2048),
   code: z.string().max(128),
   code_verifier: z.string().max(128),
 });
 
+const refreshSchema = z.object({
+  grant_type: z.literal("refresh_token"),
+  client_id: clientIdSchema,
+  resource: z.url().max(2048),
+  refresh_token: z.string().max(128),
+  scope: z.string().max(100).optional(),
+});
+
+const durationSchema = z
+  .string()
+  .regex(/^\d{1,5}$/)
+  .transform(Number);
+
+function consentDurations(
+  form: { idle_days?: unknown; maximum_days?: unknown },
+  maxConnectionDays: number,
+) {
+  const durationRangeError =
+    maxConnectionDays === 1
+      ? "Enter 1 day."
+      : `Enter a whole number from 1 to ${maxConnectionDays}.`;
+  const idle = durationSchema.safeParse(form.idle_days);
+  const maximum = durationSchema.safeParse(form.maximum_days);
+  const maximumError =
+    !maximum.success || maximum.data < 1 || maximum.data > maxConnectionDays
+      ? durationRangeError
+      : undefined;
+  const idleError =
+    !idle.success || idle.data < 1 || idle.data > maxConnectionDays
+      ? durationRangeError
+      : maximumError == null && maximum.success && idle.data > maximum.data
+        ? "Enter a period no longer than the maximum connection lifetime."
+        : undefined;
+  return {
+    idleDays: idle.success ? idle.data : undefined,
+    maximumDays: maximum.success ? maximum.data : undefined,
+    idleError,
+    maximumError,
+  };
+}
+
 const revocationSchema = z.object({
-  client_id: z.string().min(1).max(2048),
+  client_id: clientIdSchema,
   token: z.string().max(128),
 });
 
@@ -90,7 +139,10 @@ function matchesRegisteredRedirect(requested: string, registered: string) {
 export function createMcpOAuth(
   webOrigin?: string,
   loadMetadata = loadMcpClientMetadata,
+  maxConnectionDays = MCP_OAUTH_MAX_CONNECTION_TTL_DAYS,
 ) {
+  const defaultMaximumDays = Math.min(90, maxConnectionDays);
+  const defaultIdleDays = Math.min(30, defaultMaximumDays);
   const app = new Hono();
   const origin = (url: string) => webOrigin ?? new URL(url).origin;
   const resource = (url: string) => new URL(mcpResourcePath, origin(url));
@@ -102,7 +154,7 @@ export function createMcpOAuth(
       .from(mcpOAuthClients)
       .where(eq(mcpOAuthClients.id, clientId))
       .limit(1);
-    return client ?? null;
+    return client == null ? null : { ...client, supportsRefresh: true };
   };
 
   const checkAuthorization = async (url: URL, signal: AbortSignal) => {
@@ -176,7 +228,7 @@ export function createMcpOAuth(
       revocation_endpoint: `${issuer.href}/revoke`,
       scopes_supported: mcpSupportedScopes,
       response_types_supported: ["code"],
-      grant_types_supported: ["authorization_code"],
+      grant_types_supported: ["authorization_code", "refresh_token"],
       token_endpoint_auth_methods_supported: ["none"],
       revocation_endpoint_auth_methods_supported: ["none"],
       code_challenge_methods_supported: ["S256"],
@@ -202,10 +254,21 @@ export function createMcpOAuth(
   async function renderConsent(
     authorization: VerifiedAuthorization,
     request: URL,
-    selection?: { owner: Uuid; scopes: readonly McpScope[] },
+    selection?: {
+      owner: Uuid;
+      scopes: readonly McpScope[];
+      durations?: ReturnType<typeof consentDurations>;
+      scopeError?: ReturnType<typeof mcpScopeDependencyError>;
+      refreshUnavailable?: boolean;
+    },
   ) {
     const { data, client } = authorization;
     const protectedScopes = data.scope.filter(isMcpProtectedScope);
+    const durations = selection?.durations;
+    const idleError = durations?.idleError;
+    const maximumError = durations?.maximumError;
+    const threadScopeError =
+      selection?.scopeError?.kind === "direct_thread_prerequisite";
     const owners = await db.query.accountOwners.findMany({
       orderBy: { handle: "asc" },
       with: { account: { columns: { name: true, handle: true } } },
@@ -235,7 +298,37 @@ export function createMcpOAuth(
             method="post"
             action={`${mcpIssuerPath}/authorize${request.search}`}
             class="space-y-3"
+            novalidate={client.supportsRefresh}
           >
+            {selection?.refreshUnavailable && (
+              <p role="alert" tabIndex={-1} autofocus>
+                Token refresh is unavailable for this client. Review this
+                connection before allowing access.
+              </p>
+            )}
+            {(idleError != null || maximumError != null) && (
+              <div role="alert" class="space-y-2">
+                <h2 class="font-semibold" tabIndex={-1} autofocus>
+                  Check the connection lifetime
+                </h2>
+                <ul class="list-disc ps-6">
+                  {idleError && (
+                    <li>
+                      <a class="underline" href="#mcp-idle-days">
+                        Days without a token refresh
+                      </a>
+                    </li>
+                  )}
+                  {maximumError && (
+                    <li>
+                      <a class="underline" href="#mcp-maximum-days">
+                        Maximum connection lifetime
+                      </a>
+                    </li>
+                  )}
+                </ul>
+              </div>
+            )}
             {owners.length > 0 ? (
               <fieldset class="space-y-2">
                 <legend class="text-sm font-medium text-neutral-800 dark:text-neutral-200">
@@ -280,9 +373,9 @@ export function createMcpOAuth(
                 {protectedScopes.includes("mcp:direct-thread") && (
                   <p
                     id="consent-direct-thread-help"
-                    role={selection ? "alert" : undefined}
+                    role={threadScopeError ? "alert" : undefined}
                     class={
-                      selection
+                      threadScopeError
                         ? "text-xs text-red-600 dark:text-red-400"
                         : undefined
                     }
@@ -306,6 +399,53 @@ export function createMcpOAuth(
                   />
                 ))}
               </fieldset>
+            )}
+            {client.supportsRefresh ? (
+              <fieldset class="space-y-3">
+                <legend class="text-sm font-medium">Connection lifetime</legend>
+                <p class="text-sm">
+                  A successful token refresh, including one in the background,
+                  extends the connection up to the maximum lifetime. This server
+                  allows up to {maxConnectionDays}{" "}
+                  {maxConnectionDays === 1 ? "day" : "days"} from approval.
+                </p>
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <TextField
+                    type="number"
+                    id="mcp-idle-days"
+                    name="idle_days"
+                    label="Days without a token refresh"
+                    min={1}
+                    max={maxConnectionDays}
+                    step={1}
+                    required
+                    value={
+                      durations ? (durations.idleDays ?? "") : defaultIdleDays
+                    }
+                    error={idleError}
+                  />
+                  <TextField
+                    type="number"
+                    id="mcp-maximum-days"
+                    name="maximum_days"
+                    label="Maximum connection lifetime (days)"
+                    min={1}
+                    max={maxConnectionDays}
+                    step={1}
+                    required
+                    value={
+                      durations
+                        ? (durations.maximumDays ?? "")
+                        : defaultMaximumDays
+                    }
+                    error={maximumError}
+                  />
+                </div>
+              </fieldset>
+            ) : (
+              <p class="text-sm">
+                This client must reconnect when its access token expires.
+              </p>
             )}
             <div class="flex flex-wrap gap-3">
               <SubmitButton
@@ -369,11 +509,26 @@ export function createMcpOAuth(
         (scope) => !isMcpProtectedScope(scope) || selected.includes(scope),
       );
       const error = mcpScopeDependencyError(scopes);
-      if (error != null) {
+      const supportsRefresh = authorization.client.supportsRefresh;
+      const durations = supportsRefresh
+        ? consentDurations(form, maxConnectionDays)
+        : undefined;
+      const refreshUnavailable =
+        !supportsRefresh &&
+        (form.idle_days != null || form.maximum_days != null);
+      if (
+        refreshUnavailable ||
+        error != null ||
+        durations?.idleError != null ||
+        durations?.maximumError != null
+      ) {
         return c.html(
           await renderConsent(authorization, new URL(c.req.url), {
             owner: owner.id,
             scopes,
+            durations,
+            scopeError: error,
+            refreshUnavailable,
           }),
           400,
         );
@@ -385,6 +540,14 @@ export function createMcpOAuth(
         resource: data.resource,
         challenge: data.code_challenge,
         scopes,
+        connectionPolicy:
+          durations?.idleDays == null || durations.maximumDays == null
+            ? undefined
+            : {
+                clientName: authorization.client.name,
+                idleDays: durations.idleDays,
+                maximumDays: durations.maximumDays,
+              },
       });
       return c.redirect(callbackUrl(c.req.url, data, { code }), 303);
     } else {
@@ -399,24 +562,49 @@ export function createMcpOAuth(
     if (c.req.header("Authorization") != null || form.client_secret != null) {
       return c.json({ error: "invalid_client" }, 400);
     }
-    const result = tokenSchema.safeParse(form);
-    if (!result.success || result.data.resource !== resource(c.req.url).href) {
+    let token;
+    if (form.grant_type === "authorization_code") {
+      const result = tokenSchema.safeParse(form);
+      if (
+        !result.success ||
+        result.data.resource !== resource(c.req.url).href
+      ) {
+        return c.json({ error: "invalid_request" }, 400);
+      }
+      const data = result.data;
+      token = await exchangeMcpOAuthGrant({
+        code: data.code,
+        verifier: data.code_verifier,
+        clientId: data.client_id,
+        redirectUri: data.redirect_uri,
+        resource: data.resource,
+      });
+    } else if (form.grant_type === "refresh_token") {
+      const result = refreshSchema.safeParse(form);
+      if (!result.success) return c.json({ error: "invalid_request" }, 400);
+      const data = result.data;
+      if (data.resource !== resource(c.req.url).href) {
+        return c.json({ error: "invalid_target" }, 400);
+      }
+      token = await refreshMcpOAuthToken({
+        refreshToken: data.refresh_token,
+        clientId: data.client_id,
+        resource: data.resource,
+        requestedScopes: data.scope ? data.scope.split(" ") : undefined,
+      });
+      if (token === "invalid_scope") return c.json({ error: token }, 400);
+    } else if (typeof form.grant_type === "string" && form.grant_type !== "") {
+      return c.json({ error: "unsupported_grant_type" }, 400);
+    } else {
       return c.json({ error: "invalid_request" }, 400);
     }
-    const data = result.data;
-    const token = await exchangeMcpOAuthGrant({
-      code: data.code,
-      verifier: data.code_verifier,
-      clientId: data.client_id,
-      redirectUri: data.redirect_uri,
-      resource: data.resource,
-    });
     if (token == null) return c.json({ error: "invalid_grant" }, 400);
     return c.json({
       access_token: token.accessToken,
       token_type: "Bearer",
       expires_in: token.expiresIn,
       scope: token.scopes.join(" "),
+      refresh_token: token.refreshToken,
     });
   });
 
