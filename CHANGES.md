@@ -9,8 +9,10 @@ To be released.
  -  Save incoming direct replies and notify local mentions when the parent
     cannot be retrieved. Keep the parent IRI for reply filters, and store
     named replies with a body even when their title matches a poll choice.
+    Upgrading an existing database requires the [reply target IRI cutover].
     [[#713], [#714]]
 
+[reply target IRI cutover]: DEPLOYMENT.md#reply-target-iri-cutover
 [#713]: https://github.com/fedify-dev/hollo/issues/713
 [#714]: https://github.com/fedify-dev/hollo/pull/714
 

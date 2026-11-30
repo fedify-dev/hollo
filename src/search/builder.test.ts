@@ -219,6 +219,7 @@ describe("buildSearchFilter", () => {
       const originalPostId = await createTestPost(accountId);
       const replyPostId = await createTestPost(accountId, {
         replyTargetId: originalPostId,
+        inReplyToIri: `https://example.com/posts/${originalPostId}`,
       });
 
       const unlinkedReplyId = await createTestPost(accountId, {
