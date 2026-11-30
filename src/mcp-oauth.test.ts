@@ -686,7 +686,7 @@ describe("refreshable MCP OAuth consent and exchange", () => {
     expect(await db.select().from(mcpOAuthGrants)).toHaveLength(0);
     supportsRefresh = true;
 
-    const approval = await submit("7", "30");
+    const approval = await submit("7.0", "3e1");
     expect(approval.status).toBe(303);
     const [grant] = await db.select().from(mcpOAuthGrants);
     expect(grant.connectionPolicy).toMatchObject({

@@ -75,8 +75,9 @@ const refreshSchema = z.object({
 
 const durationSchema = z
   .string()
-  .regex(/^\d{1,5}$/)
-  .transform(Number);
+  .regex(/^-?(?:\d+|\d*\.\d+)(?:[eE][+-]?\d+)?$/)
+  .transform(Number)
+  .pipe(z.int());
 
 function consentDurations(
   form: { idle_days?: unknown; maximum_days?: unknown },
