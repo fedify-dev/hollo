@@ -23,7 +23,7 @@ import {
   getBlockedAccountIdsSubquery,
   getMutedAccountIdsSubquery,
 } from "./api/visibility";
-import { db } from "./db";
+import { db, type DatabaseLike } from "./db";
 import { SECRET_KEY } from "./env";
 import { TIMELINE_INBOXES } from "./federation/timeline";
 import { extractText } from "./html";
@@ -64,8 +64,8 @@ const accountColumns = {
   iri: accounts.iri,
   bioHtml: accounts.bioHtml,
 };
-const postQuery = () =>
-  db
+const postQuery = (database: DatabaseLike = db) =>
+  database
     .select(postColumns)
     .from(posts)
     .innerJoin(accounts, eq(accounts.id, posts.accountId));
@@ -341,17 +341,21 @@ export function createMcpLocalReads(
     return account ?? null;
   }
 
-  async function findPost(owner: Uuid, url: string) {
+  async function findPost(
+    owner: Uuid,
+    url: string,
+    database: DatabaseLike = db,
+  ) {
     return (
-      (await findPostExact(owner, url)) ??
+      (await findPostExact(owner, url, database)) ??
       (await lookupNormalizedAuthority(
         url,
         async () =>
-          (await db.query.posts.findFirst({
+          (await database.query.posts.findFirst({
             columns: { id: true },
             where: { iri: { eq: url } },
           })) != null,
-        (normalized) => findPostExact(owner, normalized),
+        (normalized) => findPostExact(owner, normalized, database),
       ))
     );
   }
@@ -373,9 +377,13 @@ export function createMcpLocalReads(
       : await lookup(url.origin + input.slice(authority.length));
   }
 
-  async function findPostExact(owner: Uuid, url: string) {
+  async function findPostExact(
+    owner: Uuid,
+    url: string,
+    database: DatabaseLike,
+  ) {
     const canonical = alias(posts, "mcp_canonical_post");
-    const [post, other] = await postQuery()
+    const [post, other] = await postQuery(database)
       .where(
         and(
           visiblePost(owner, true),
@@ -384,7 +392,7 @@ export function createMcpLocalReads(
             and(
               eq(posts.url, url),
               notExists(
-                db
+                database
                   .select({ id: canonical.id })
                   .from(canonical)
                   .where(eq(canonical.iri, url)),
@@ -474,45 +482,71 @@ export function createMcpLocalReads(
     },
 
     async getThread(owner: Uuid, url: string) {
-      const root = await findPost(owner, url);
-      if (root == null) return null;
-      const visibleRelative = visiblePost(
-        owner,
-        root.visibility === "direct" && permissions.directThread === true,
+      const thread = await db.transaction(
+        async (database) => {
+          const root = await findPost(owner, url, database);
+          if (root == null) return null;
+          const visibleRelative = visiblePost(
+            owner,
+            root.visibility === "direct" && permissions.directThread === true,
+          );
+          const ancestors: ReadPost[] = [];
+          const replies: ReadPost[] = [];
+          const seen = new Set([root.id]);
+          let ancestor = root.replyTargetId;
+          while (
+            ancestor != null &&
+            ancestors.length < 32 &&
+            !seen.has(ancestor)
+          ) {
+            const [parent] = await postQuery(database)
+              .where(and(visibleRelative, eq(posts.id, ancestor)))
+              .limit(1);
+            if (parent == null) break;
+            ancestors.unshift(parent);
+            seen.add(parent.id);
+            ancestor = parent.replyTargetId;
+          }
+          let frontier = [root.id];
+          let limited = false;
+          while (frontier.length > 0) {
+            const remaining = 100 - replies.length;
+            const children = await postQuery(database)
+              .where(
+                and(
+                  visibleRelative,
+                  inArray(posts.replyTargetId, frontier),
+                  notInArray(posts.id, [...seen]),
+                ),
+              )
+              .orderBy(asc(posts.id))
+              .limit(remaining + 1);
+            if (children.length > remaining) limited = true;
+            const batch = children.slice(0, remaining);
+            for (const child of batch) seen.add(child.id);
+            replies.push(...batch);
+            frontier = batch.map((child) => child.id);
+          }
+          const furtherVisibleAncestor =
+            ancestors.length === 32 && ancestor != null && !seen.has(ancestor)
+              ? (
+                  await postQuery(database)
+                    .where(and(visibleRelative, eq(posts.id, ancestor)))
+                    .limit(1)
+                ).length !== 0
+              : false;
+          return {
+            root,
+            ancestors,
+            replies,
+            seen,
+            truncated: limited || furtherVisibleAncestor,
+          };
+        },
+        { isolationLevel: "repeatable read", accessMode: "read only" },
       );
-      const ancestors: ReadPost[] = [];
-      const replies: ReadPost[] = [];
-      const seen = new Set([root.id]);
-      let ancestor = root.replyTargetId;
-      while (ancestor != null && ancestors.length < 32 && !seen.has(ancestor)) {
-        const [parent] = await postQuery()
-          .where(and(visibleRelative, eq(posts.id, ancestor)))
-          .limit(1);
-        if (parent == null) break;
-        ancestors.unshift(parent);
-        seen.add(parent.id);
-        ancestor = parent.replyTargetId;
-      }
-      let frontier = [root.id];
-      let limited = false;
-      while (frontier.length > 0) {
-        const remaining = 100 - replies.length;
-        const children = await postQuery()
-          .where(
-            and(
-              visibleRelative,
-              inArray(posts.replyTargetId, frontier),
-              notInArray(posts.id, [...seen]),
-            ),
-          )
-          .orderBy(asc(posts.id))
-          .limit(remaining + 1);
-        if (children.length > remaining) limited = true;
-        const batch = children.slice(0, remaining);
-        for (const child of batch) seen.add(child.id);
-        replies.push(...batch);
-        frontier = batch.map((child) => child.id);
-      }
+      if (thread == null) return null;
+      const { root, ancestors, replies, seen, truncated } = thread;
       const item = async (post: ReadPost) => ({
         ...(await renderPost(post)),
         reply_to:
@@ -520,19 +554,11 @@ export function createMcpLocalReads(
             ? post.replyTargetId
             : null,
       });
-      const furtherVisibleAncestor =
-        ancestors.length === 32 && ancestor != null && !seen.has(ancestor)
-          ? (
-              await postQuery()
-                .where(and(visibleRelative, eq(posts.id, ancestor)))
-                .limit(1)
-            ).length !== 0
-          : false;
       return {
         post: await item(root),
         ancestors: await Promise.all(ancestors.map(item)),
         replies: await Promise.all(replies.map(item)),
-        truncated: limited || furtherVisibleAncestor,
+        truncated,
       };
     },
 

@@ -399,6 +399,30 @@ describe("Local MCP read services", () => {
     });
   });
 
+  it("reads the opened DM and its replies in a read-only stable snapshot", async () => {
+    const owner = await createAccount();
+    const root = await createPost(owner.id, "snapshot-root", {
+      visibility: "direct",
+    });
+    const reply = await createPost(owner.id, "snapshot-reply", {
+      visibility: "direct",
+      replyTargetId: root,
+    });
+    const reads = createMcpLocalReads(
+      () => sql`current_setting('transaction_isolation') = 'repeatable read'
+        and current_setting('transaction_read_only') = 'on'`,
+      false,
+      { direct: true, directThread: true },
+    );
+    expect(
+      await reads.getThread(owner.id, postUrl("snapshot-root")),
+    ).toMatchObject({
+      post: { id: root },
+      replies: [{ id: reply, reply_to: root }],
+      truncated: false,
+    });
+  });
+
   it("checks every post in mixed visibility paths from a DM", async () => {
     const owner = await createAccount();
     const other = await createAccount({ username: "unrelated" });
