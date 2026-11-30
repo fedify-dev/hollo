@@ -5,6 +5,7 @@ import {
   Person,
   PUBLIC_COLLECTION,
   type RemoteDocument,
+  Tombstone,
 } from "@fedify/vocab";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +13,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanDatabase } from "../../tests/helpers";
 import { createAccount } from "../../tests/helpers/oauth";
 import db from "../db";
-import { accounts, follows, instances, posts, timelinePosts } from "../schema";
+import {
+  accounts,
+  follows,
+  instances,
+  posts,
+  timelinePosts,
+  listMembers,
+  listPosts,
+  lists,
+  mutes,
+} from "../schema";
 import type { Uuid } from "../uuid";
 import { onPostShared } from "./inbox";
 import { persistPost, persistSharingPost } from "./post";
@@ -383,6 +394,174 @@ describe("persistSharingPost", () => {
 describe("persistPost", () => {
   beforeEach(async () => {
     await cleanDatabase();
+  });
+
+  it("stores the local ID and canonical IRI for a reply", async () => {
+    const author = await seedRemoteAccount("author");
+    const parentId = crypto.randomUUID() as Uuid;
+    const parentIri = `https://remote.test/notes/${parentId}`;
+    await db.insert(posts).values({
+      id: parentId,
+      iri: parentIri,
+      accountId: author.id,
+      type: "Note",
+      visibility: "public",
+    });
+    const loader = vi.fn(async () => {
+      throw new Error("Unexpected document request");
+    });
+    const reply = await persistPost(
+      db,
+      new Note({
+        id: new URL("https://remote.test/notes/reply"),
+        attribution: createPerson(author),
+        replyTarget: new URL(parentIri),
+        to: PUBLIC_COLLECTION,
+      }),
+      "https://hollo.test",
+      { account: author, documentLoader: loader },
+    );
+
+    expect(reply).toMatchObject({
+      replyTargetId: parentId,
+      inReplyToIri: parentIri,
+    });
+    expect(loader).not.toHaveBeenCalled();
+  });
+
+  it("retains a declared IRI when the returned parent is not a post", async () => {
+    const author = await seedRemoteAccount("author");
+    const parent = new URL("https://remote.test/notes/unsupported");
+    const reply = await persistPost(
+      db,
+      new Note({
+        id: new URL("https://remote.test/notes/unlinked"),
+        attribution: createPerson(author),
+        replyTarget: new Tombstone({ id: parent }),
+        to: PUBLIC_COLLECTION,
+      }),
+      "https://hollo.test",
+      { account: author },
+    );
+
+    expect(reply).toMatchObject({
+      replyTargetId: null,
+      inReplyToIri: parent.href,
+    });
+  });
+
+  it("updates materialized timeline memberships when a post changes its reply target", async () => {
+    const owner = await createAccount();
+    const author = await seedRemoteAccount("author");
+    await db.insert(follows).values({
+      iri: "https://hollo.test/follows/remote-author",
+      followingId: author.id,
+      followerId: owner.id,
+      approved: new Date(),
+    });
+    const listId = crypto.randomUUID() as Uuid;
+    await db.insert(lists).values({
+      id: listId,
+      accountOwnerId: owner.id,
+      title: "Remote authors",
+      repliesPolicy: "list",
+    });
+    await db.insert(listMembers).values({ listId, accountId: author.id });
+    const note = new Note({
+      id: new URL("https://remote.test/notes/changing-target"),
+      attribution: createPerson(author),
+      to: PUBLIC_COLLECTION,
+    });
+    const persist = (object: Note) =>
+      persistPost(db, object, "https://hollo.test", { account: author });
+    const post = await persist(note);
+    expect(post).not.toBeNull();
+    const where = and(
+      eq(timelinePosts.postId, post!.id),
+      eq(timelinePosts.accountId, owner.id),
+    );
+    const listWhere = and(
+      eq(listPosts.listId, listId),
+      eq(listPosts.postId, post!.id),
+    );
+    expect(await db.query.timelinePosts.findFirst({ where })).toBeDefined();
+    expect(
+      await db.query.listPosts.findFirst({ where: listWhere }),
+    ).toBeDefined();
+
+    const parent = new Tombstone({
+      id: new URL("https://remote.test/notes/gone"),
+    });
+    await persist(note.clone({ replyTarget: parent }));
+    expect(await db.query.timelinePosts.findFirst({ where })).toBeUndefined();
+    expect(
+      await db.query.listPosts.findFirst({ where: listWhere }),
+    ).toBeUndefined();
+
+    await persist(note);
+    expect(await db.query.timelinePosts.findFirst({ where })).toBeDefined();
+    expect(
+      await db.query.listPosts.findFirst({ where: listWhere }),
+    ).toBeDefined();
+
+    const parentAuthor = await seedRemoteAccount("unfollowed-parent-author");
+    const parentId = crypto.randomUUID() as Uuid;
+    const parentIri = new URL("https://remote.test/notes/unfollowed-parent");
+    await db.insert(posts).values({
+      id: parentId,
+      iri: parentIri.href,
+      accountId: parentAuthor.id,
+      type: "Note",
+      visibility: "public",
+    });
+    const reply = note.clone({ replyTarget: parentIri });
+    await expect(
+      persistPost(
+        db,
+        reply.clone({
+          attachments: [new URL("https://remote.test/attachments/unavailable")],
+        }),
+        "https://hollo.test",
+        {
+          account: author,
+          documentLoader: async () => {
+            throw new Error("Attachment is unavailable");
+          },
+        },
+      ),
+    ).rejects.toThrow("Attachment is unavailable");
+    expect(
+      await db.query.posts.findFirst({ where: eq(posts.id, post!.id) }),
+    ).toMatchObject({ replyTargetId: parentId });
+
+    await persist(reply);
+    expect(await db.query.timelinePosts.findFirst({ where })).toBeUndefined();
+    expect(
+      await db.query.listPosts.findFirst({ where: listWhere }),
+    ).toBeUndefined();
+
+    await db.insert(follows).values({
+      iri: "https://hollo.test/follows/parent-author",
+      followingId: parentAuthor.id,
+      followerId: owner.id,
+      approved: new Date(),
+    });
+    await db.insert(listMembers).values({ listId, accountId: parentAuthor.id });
+    await persist(reply);
+    for (const account of [parentAuthor, author]) {
+      const muteId = crypto.randomUUID() as Uuid;
+      await db.insert(mutes).values({
+        id: muteId,
+        accountId: owner.id,
+        mutedAccountId: account.id,
+      });
+      await persist(reply);
+      expect(await db.query.timelinePosts.findFirst({ where })).toBeDefined();
+      expect(
+        await db.query.listPosts.findFirst({ where: listWhere }),
+      ).toBeDefined();
+      await db.delete(mutes).where(eq(mutes.id, muteId));
+    }
   });
 
   it("does not fetch remote replies collections synchronously", async () => {

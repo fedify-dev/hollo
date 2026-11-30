@@ -86,6 +86,35 @@ describe.sequential("/api/v1/accounts/verify_credentials", () => {
     expect(json.application.name).toBe(application.name);
   });
 
+  it("stores the canonical parent IRI alongside a local reply ID", async () => {
+    const parentId = uuidv7();
+    const parentIri = `https://hollo.test/@hollo/${parentId}`;
+    await db.insert(posts).values({
+      id: parentId,
+      iri: parentIri,
+      type: "Note",
+      accountId: account.id,
+      visibility: "public",
+      published: new Date(),
+    });
+
+    const response = await app.request("/api/v1/statuses", {
+      method: "POST",
+      headers: {
+        authorization: bearerAuthorization(accessToken),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ status: "A reply", in_reply_to_id: parentId }),
+    });
+
+    expect(response.status).toBe(200);
+    const reply = await response.json();
+    expect(reply.in_reply_to_id).toBe(parentId);
+    expect(
+      await db.query.posts.findFirst({ where: eq(posts.id, reply.id) }),
+    ).toMatchObject({ replyTargetId: parentId, inReplyToIri: parentIri });
+  });
+
   it("Can update a status using JSON", async () => {
     const body = JSON.stringify({
       status: "Hello world",

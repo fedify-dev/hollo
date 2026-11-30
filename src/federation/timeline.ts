@@ -219,6 +219,7 @@ export async function appendPostToTimelines(
     mentions: Mention[];
     replyTarget: Post | null;
   },
+  { reconcile = false }: { reconcile?: boolean } = {},
 ): Promise<void> {
   const owners = await db.query.accountOwners.findMany({
     with: {
@@ -249,6 +250,12 @@ export async function appendPostToTimelines(
       members: true,
     },
   });
+  // Keep cached memberships hidden by other rules, such as a temporary mute.
+  const topLevel =
+    reconcile && isReply(post)
+      ? { ...post, replyTarget: null, replyTargetId: null, inReplyToIri: null }
+      : null;
+  const parentAuthorId = post.replyTarget?.accountId;
   for (const owner of owners) {
     if (shouldIncludePostInTimeline(post, owner)) {
       await db
@@ -258,6 +265,22 @@ export async function appendPostToTimelines(
           postId: post.id,
         })
         .onConflictDoNothing();
+    } else if (
+      topLevel != null &&
+      shouldIncludePostInTimeline(topLevel, owner) &&
+      !owner.account.following.some(
+        (follow) =>
+          follow.followingId === parentAuthorId && isApprovedFollow(follow),
+      )
+    ) {
+      await db
+        .delete(schema.timelinePosts)
+        .where(
+          and(
+            eq(schema.timelinePosts.accountId, owner.id),
+            eq(schema.timelinePosts.postId, post.id),
+          ),
+        );
     }
   }
   for (const list of lists) {
@@ -269,9 +292,42 @@ export async function appendPostToTimelines(
           postId: post.id,
         })
         .onConflictDoNothing();
+    } else if (topLevel != null && shouldIncludePostInList(topLevel, list)) {
+      await db
+        .delete(schema.listPosts)
+        .where(
+          and(
+            eq(schema.listPosts.listId, list.id),
+            eq(schema.listPosts.postId, post.id),
+          ),
+        );
     }
   }
   logger.debug("Appended post {postId} to timelines.", { postId: post.id });
+}
+
+export async function refreshPostInTimelines(
+  db: Parameters<typeof appendPostToTimelines>[0],
+  postId: Uuid,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ id: schema.posts.id })
+      .from(schema.posts)
+      .where(eq(schema.posts.id, postId))
+      .for("no key update");
+    if (row == null) return;
+    const post = await tx.query.posts.findFirst({
+      where: eq(schema.posts.id, postId),
+      with: {
+        mentions: true,
+        sharing: { with: { mentions: true } },
+        replyTarget: true,
+      },
+    });
+    if (post == null) return;
+    await appendPostToTimelines(tx, post, { reconcile: true });
+  });
 }
 
 export async function pruneOldPostsFromTimelines(

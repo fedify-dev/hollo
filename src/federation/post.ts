@@ -73,7 +73,7 @@ import {
 import { toDate, toTemporalInstant } from "./date";
 import { toEmoji } from "./emoji";
 import { enqueueRemoteReplyScrape } from "./replies";
-import { appendPostToTimelines } from "./timeline";
+import { appendPostToTimelines, refreshPostInTimelines } from "./timeline";
 
 const logger = getLogger(["hollo", "federation", "post"]);
 
@@ -117,6 +117,7 @@ export async function persistPost(
   | null
 > {
   if (object.id == null) return null;
+  const iri = object.id.href;
   const existingPost = await db.query.posts.findFirst({
     with: { account: { with: { owner: true } }, mentions: true },
     where: eq(posts.iri, object.id.href),
@@ -137,37 +138,23 @@ export async function persistPost(
         });
   logger.debug("Persisted account: {account}", { account });
   if (account == null) return null;
-  let replyTargetId: Uuid | null = null;
+  const declaredParentIri = object.replyTargetId?.href ?? null;
   let replyTargetObj: Post | null = null;
-  if (object.replyTargetId != null) {
-    if (
-      options.replyTarget != null &&
-      options.replyTarget.iri === object.replyTargetId?.href
-    ) {
-      replyTargetId = options.replyTarget.id;
+  if (declaredParentIri != null) {
+    if (options.replyTarget?.iri === declaredParentIri) {
+      replyTargetObj = options.replyTarget;
     } else {
-      const result = await db
-        .select({ id: posts.id })
-        .from(posts)
-        .where(eq(posts.iri, object.replyTargetId.href))
-        .limit(1);
-      if (result != null && result.length > 0) {
-        replyTargetId = result[0].id;
-        logger.debug("The reply target is already persisted: {replyTargetId}", {
-          replyTargetId,
-        });
-      } else {
-        logger.debug("Persisting the reply target...");
+      replyTargetObj =
+        (await db.query.posts.findFirst({
+          where: eq(posts.iri, declaredParentIri),
+        })) ?? null;
+      if (replyTargetObj == null) {
         const replyTarget = await object.getReplyTarget(options);
         if (isPost(replyTarget)) {
           replyTargetObj = await persistPost(db, replyTarget, baseUrl, {
             ...options,
             skipUpdate: true,
           });
-          logger.debug("Persisted the reply target: {replyTarget}", {
-            replyTarget: replyTargetObj,
-          });
-          replyTargetId = replyTargetObj?.id ?? null;
         }
       }
     }
@@ -251,7 +238,6 @@ export async function persistPost(
           : "Note",
     accountId: account.id,
     applicationId: null,
-    replyTargetId,
     sharingId: null,
     quoteTargetId,
     visibility: to.has(vocab.PUBLIC_COLLECTION.href)
@@ -279,22 +265,40 @@ export async function persistPost(
     published,
     updated,
   } as const;
-  await db
-    .insert(posts)
-    .values({
+  const writePost = async (writer: typeof db): Promise<Post | undefined> => {
+    const parentId = replyTargetObj?.id ?? null;
+    if (parentId != null) {
+      const [parent] = await writer
+        .select()
+        .from(posts)
+        .where(eq(posts.id, parentId))
+        .for("key share");
+      replyTargetObj = parent ?? null;
+    }
+    const postValues = {
       ...values,
-      repliesCount: existingPost?.repliesCount ?? 0,
-      id: uuidv7(+(published ?? updated)),
-      iri: object.id.href,
-    })
-    .onConflictDoUpdate({
-      target: [posts.iri],
-      set: values,
-      setWhere: eq(posts.iri, object.id.href),
-    });
-  let post = await db.query.posts.findFirst({
-    where: eq(posts.iri, object.id.href),
-  });
+      replyTargetId: parentId,
+      inReplyToIri: replyTargetObj?.iri ?? declaredParentIri,
+    };
+    const [written] = await writer
+      .insert(posts)
+      .values({
+        ...postValues,
+        repliesCount: existingPost?.repliesCount ?? 0,
+        id: uuidv7(+(published ?? updated)),
+        iri,
+      })
+      .onConflictDoUpdate({
+        target: [posts.iri],
+        set: postValues,
+      })
+      .returning();
+    return written;
+  };
+  let post =
+    replyTargetObj == null
+      ? await writePost(db)
+      : await db.transaction(writePost);
   if (post == null) return null;
   if (object instanceof Question) {
     const options: [string, number][] = [];
@@ -469,12 +473,9 @@ export async function persistPost(
       repliesIri,
     });
   }
-  await appendPostToTimelines(db, {
-    ...post,
-    sharing: null,
-    mentions: mentionRows,
-    replyTarget: replyTargetObj,
-  });
+  // Reconcile successful retries too: a previous attempt may have saved the
+  // new reply target before a later attachment or mention lookup failed.
+  await refreshPostInTimelines(db, post.id);
   return { ...post, account, mentions: mentionRows };
 }
 
