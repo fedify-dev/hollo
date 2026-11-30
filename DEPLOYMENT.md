@@ -9,7 +9,8 @@ The additive migration creates a unique B-tree index on the parent post ID
 and IRI. Before upgrading an existing database, build the same index on a
 copy of its data. The ID uses space in the index entry, so an IRI near
 PostgreSQL's size limit can fit the original IRI index and exceed the limit
-in the composite index.
+in the composite index. The same entry-size limit applies to posts stored
+after the cutover.
 
 To build the index before running the additive migration, run the following
 outside a transaction.

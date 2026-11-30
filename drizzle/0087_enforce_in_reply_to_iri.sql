@@ -8,6 +8,31 @@ BEGIN
   LOCK TABLE "posts" IN ACCESS EXCLUSIVE MODE;
   PERFORM set_config('lock_timeout', previous_lock_timeout, true);
 
+  -- A fresh install can commit the DDL before recording it in the journal.
+  -- Accept a replay only if the complete validated cutover is already present.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'posts'::regclass AND conname = 'posts_reply_target_id_posts_id_fk'
+  ) THEN
+    IF (
+      SELECT count(*)
+      FROM pg_constraint AS installed
+      JOIN (VALUES
+        ('posts_reply_target_iri_check',
+          'CHECK (((reply_target_id IS NULL) OR (in_reply_to_iri IS NOT NULL)))'),
+        ('posts_reply_target_pair_fk',
+          'FOREIGN KEY (reply_target_id, in_reply_to_iri) REFERENCES posts(id, iri) ON UPDATE CASCADE ON DELETE SET NULL (reply_target_id)'),
+        ('posts_share_reply_target_check',
+          'CHECK (((sharing_id IS NULL) OR ((reply_target_id IS NULL) AND (in_reply_to_iri IS NULL))))')
+      ) AS expected(name, definition) ON installed.conname = expected.name
+      WHERE installed.conrelid = 'posts'::regclass AND installed.convalidated
+        AND pg_get_constraintdef(installed.oid) = expected.definition
+    ) = 3 THEN
+      RETURN;
+    END IF;
+    RAISE EXCEPTION 'The old reply foreign key is missing and the strict reply constraints are incomplete or different.';
+  END IF;
+
   IF EXISTS (SELECT 1 FROM "posts")
     AND current_setting('hollo.reply_target_iri_cutover', true) IS DISTINCT FROM 'ready'
   THEN
