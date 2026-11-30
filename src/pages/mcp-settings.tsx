@@ -22,11 +22,11 @@ import {
 import { mcpResourcePath } from "../mcp-paths";
 import {
   isMcpProtectedScope,
-  mcpProtectedScopes,
+  mcpSupportedScopes,
   mcpProtectedScopeWarning,
   mcpScopeLabels,
 } from "../mcp-permissions";
-import { mcpOAuthClients, mcpScopeEnum } from "../schema";
+import { mcpOAuthClients } from "../schema";
 import { isUuid, uuid, uuidv7 } from "../uuid";
 
 const path = "/settings/mcp";
@@ -126,7 +126,7 @@ settings.get("/", async (c) => {
             />
             <fieldset class="space-y-2">
               <legend>Permissions (select at least one)</legend>
-              {mcpScopeEnum.enumValues
+              {mcpSupportedScopes
                 .filter((scope) => !isMcpProtectedScope(scope))
                 .map((scope) => (
                   <CheckboxField
@@ -144,7 +144,7 @@ settings.get("/", async (c) => {
                 Select at least one search, bookmarks, or timelines permission.
                 Direct Messages also requires the search and lookup permission.
               </p>
-              {mcpProtectedScopes.map((scope) => (
+              {mcpSupportedScopes.filter(isMcpProtectedScope).map((scope) => (
                 <CheckboxField
                   id={`scope-${scope}`}
                   name="scopes"

@@ -480,6 +480,7 @@ export const mcpScopeEnum = pgEnum("mcp_scope", [
   "mcp:timelines",
   "mcp:followers",
   "mcp:direct",
+  "mcp:direct-thread",
 ]);
 
 export type McpScope = (typeof mcpScopeEnum.enumValues)[number];

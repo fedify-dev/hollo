@@ -16,6 +16,7 @@ import {
   manualMcpTokenInput,
   revokeManualMcpToken,
 } from "./mcp-credentials";
+import { mcpScopeDependencyError } from "./mcp-permissions";
 import { tokenRequired } from "./oauth/middleware";
 import { mcpManualTokens } from "./schema";
 
@@ -32,6 +33,18 @@ const authenticate = (secret: string) =>
 describe("Manual MCP credentials", () => {
   beforeEach(cleanDatabase);
 
+  it("requires both prerequisites for the direct message thread scope", () => {
+    expect(
+      mcpScopeDependencyError(["mcp:read", "mcp:direct-thread"])?.kind,
+    ).toBe("direct_thread_prerequisite");
+    expect(
+      mcpScopeDependencyError(["mcp:direct", "mcp:direct-thread"])?.kind,
+    ).toBe("direct_thread_prerequisite");
+    expect(
+      mcpScopeDependencyError(["mcp:read", "mcp:direct", "mcp:direct-thread"]),
+    ).toBeUndefined();
+  });
+
   it("requires tool permissions compatible with protected scopes", () => {
     const parse = (scopes: string[]) =>
       manualMcpTokenInput.safeParse({ name: "Test", lifetimeDays: 1, scopes });
@@ -39,6 +52,9 @@ describe("Manual MCP credentials", () => {
     expect(parse(["mcp:bookmarks", "mcp:direct"]).success).toBe(false);
     expect(parse(["mcp:bookmarks", "mcp:followers"]).success).toBe(true);
     expect(parse(["mcp:read", "mcp:direct"]).success).toBe(true);
+    expect(parse(["mcp:read", "mcp:direct", "mcp:direct-thread"]).success).toBe(
+      false,
+    );
   });
 
   it("binds the token to its owner and exact scopes, without storing its secret", async () => {

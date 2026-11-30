@@ -202,6 +202,13 @@ describe("MCP OAuth issuer", () => {
       authorization_endpoint: `${issuer}/authorize`,
       token_endpoint: `${issuer}/token`,
       code_challenge_methods_supported: ["S256"],
+      scopes_supported: [
+        "mcp:read",
+        "mcp:bookmarks",
+        "mcp:timelines",
+        "mcp:followers",
+        "mcp:direct",
+      ],
       token_endpoint_auth_methods_supported: ["none"],
       authorization_response_iss_parameter_supported: true,
     });
@@ -266,6 +273,7 @@ describe("MCP OAuth issuer", () => {
       "mcp:direct",
       "mcp:followers",
       "mcp:bookmarks mcp:direct",
+      "mcp:read mcp:direct mcp:direct-thread",
     ]) {
       const invalid = await app.request(authorize({ ...query, scope }), {
         headers,

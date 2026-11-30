@@ -13,8 +13,8 @@ import {
   mcpResourceMetadataPath,
   mcpResourcePath,
 } from "./mcp-paths";
+import { mcpSupportedScopes } from "./mcp-permissions";
 import { registerMcpTools } from "./mcp-tools";
-import { mcpScopeEnum } from "./schema";
 
 export interface McpOptions {
   readonly webOrigin?: string;
@@ -56,7 +56,7 @@ export function mountMcp(app: Hono, options: McpOptions): void {
       resource: new URL(mcpResourcePath, base).href,
       authorization_servers: [new URL(mcpIssuerPath, base).href],
       bearer_methods_supported: ["header"],
-      scopes_supported: mcpScopeEnum.enumValues,
+      scopes_supported: mcpSupportedScopes,
     });
   });
 

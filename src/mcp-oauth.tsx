@@ -23,15 +23,16 @@ import {
   mcpProtectedScopeWarning,
   mcpScopeDependencyError,
   mcpScopeLabels,
+  mcpSupportedScopes,
 } from "./mcp-permissions";
-import { mcpOAuthClients, mcpScopeEnum } from "./schema";
+import { mcpOAuthClients } from "./schema";
 import { isUuid, uuid } from "./uuid";
 
 const scopeSchema = z
   .string()
   .max(100)
   .transform((value) => [...new Set(value.split(" "))])
-  .pipe(z.array(z.enum(mcpScopeEnum.enumValues)).min(1));
+  .pipe(z.array(z.enum(mcpSupportedScopes)).min(1));
 
 const authorizationTargetSchema = z.object({
   client_id: z.string().min(1).max(2048),
@@ -128,7 +129,7 @@ export function createMcpOAuth(
     }
     const scopes = scopeSchema.safeParse(params.scope);
     const description = scopes.success
-      ? mcpScopeDependencyError(scopes.data)
+      ? mcpScopeDependencyError(scopes.data)?.message
       : "Request at least one supported MCP tool permission.";
     if (description != null) {
       return {
@@ -173,7 +174,7 @@ export function createMcpOAuth(
       authorization_endpoint: `${issuer.href}/authorize`,
       token_endpoint: `${issuer.href}/token`,
       revocation_endpoint: `${issuer.href}/revoke`,
-      scopes_supported: mcpScopeEnum.enumValues,
+      scopes_supported: mcpSupportedScopes,
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code"],
       token_endpoint_auth_methods_supported: ["none"],
