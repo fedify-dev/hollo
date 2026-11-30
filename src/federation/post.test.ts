@@ -559,6 +559,20 @@ describe("persistPost", () => {
       await db.query.listPosts.findFirst({ where: listWhere }),
     ).toBeUndefined();
 
+    await persist(note);
+    const mutedAuthorId = crypto.randomUUID() as Uuid;
+    await db.insert(mutes).values({
+      id: mutedAuthorId,
+      accountId: owner.id,
+      mutedAccountId: author.id,
+    });
+    await persist(reply);
+    await db.delete(mutes).where(eq(mutes.id, mutedAuthorId));
+    expect(await db.query.timelinePosts.findFirst({ where })).toBeUndefined();
+    expect(
+      await db.query.listPosts.findFirst({ where: listWhere }),
+    ).toBeUndefined();
+
     await db.insert(follows).values({
       iri: "https://hollo.test/follows/parent-author",
       followingId: parentAuthor.id,

@@ -62,20 +62,29 @@ export function isPostVisibleToAccount(
   return false;
 }
 
+type TimelinePost = Post & {
+  sharing: (Post & { mentions: Mention[] }) | null;
+  mentions: Mention[];
+  replyTarget: Post | null;
+};
+
+type TimelineOwner = AccountOwner & {
+  account: Account & {
+    following: Follow[];
+    blocks: Block[];
+    blockedBy: Block[];
+    mutes: Mute[];
+  };
+};
+
+type TimelineList = List & {
+  accountOwner: TimelineOwner;
+  members: ListMember[];
+};
+
 export function shouldExcludePostFromTimeline(
-  post: Post & {
-    sharing: (Post & { mentions: Mention[] }) | null;
-    mentions: Mention[];
-    replyTarget: Post | null;
-  },
-  owner: AccountOwner & {
-    account: Account & {
-      following: Follow[];
-      blocks: Block[];
-      blockedBy: Block[];
-      mutes: Mute[];
-    };
-  },
+  post: TimelinePost,
+  owner: TimelineOwner,
 ): boolean {
   if (
     !isPostVisibleToAccount(post, owner.account) ||
@@ -112,22 +121,22 @@ export function shouldExcludePostFromTimeline(
 }
 
 export function shouldIncludePostInTimeline(
-  post: Post & {
-    sharing: (Post & { mentions: Mention[] }) | null;
-    mentions: Mention[];
-    replyTarget: Post | null;
-  },
-  owner: AccountOwner & {
-    account: Account & {
-      following: Follow[];
-      blocks: Block[];
-      blockedBy: Block[];
-      mutes: Mute[];
-    };
-  },
+  post: TimelinePost,
+  owner: TimelineOwner,
+): boolean {
+  return (
+    post.accountId === owner.id ||
+    (!shouldExcludePostFromTimeline(post, owner) &&
+      matchesHomeTimeline(post, owner))
+  );
+}
+
+function matchesHomeTimeline(
+  post: TimelinePost,
+  owner: TimelineOwner,
+  { checkParentModeration = true }: { checkParentModeration?: boolean } = {},
 ): boolean {
   if (post.accountId === owner.id) return true;
-  if (shouldExcludePostFromTimeline(post, owner)) return false;
   if (post.replyTargetId == null && isReply(post)) {
     return (
       post.visibility !== "private" &&
@@ -149,12 +158,13 @@ export function shouldIncludePostInTimeline(
         (owner.account.following.some(
           (f) => isApprovedFollow(f) && f.followingId === replyTarget.accountId,
         ) &&
-          !owner.account.blocks.some(
-            (b) => b.blockedAccountId === replyTarget.accountId,
-          ) &&
-          !owner.account.mutes.some(
-            (m) => m.mutedAccountId === replyTarget.accountId,
-          ))
+          (!checkParentModeration ||
+            (!owner.account.blocks.some(
+              (b) => b.blockedAccountId === replyTarget.accountId,
+            ) &&
+              !owner.account.mutes.some(
+                (m) => m.mutedAccountId === replyTarget.accountId,
+              ))))
       );
     }
   }
@@ -173,24 +183,16 @@ export function shouldIncludePostInTimeline(
 }
 
 export function shouldIncludePostInList(
-  post: Post & {
-    sharing: (Post & { mentions: Mention[] }) | null;
-    mentions: Mention[];
-    replyTarget: Post | null;
-  },
-  list: List & {
-    accountOwner: AccountOwner & {
-      account: Account & {
-        following: Follow[];
-        blocks: Block[];
-        blockedBy: Block[];
-        mutes: Mute[];
-      };
-    };
-    members: ListMember[];
-  },
+  post: TimelinePost,
+  list: TimelineList,
 ): boolean {
-  if (shouldExcludePostFromTimeline(post, list.accountOwner)) return false;
+  return (
+    !shouldExcludePostFromTimeline(post, list.accountOwner) &&
+    matchesListTimeline(post, list)
+  );
+}
+
+function matchesListTimeline(post: TimelinePost, list: TimelineList): boolean {
   if (!list.members.some((m) => m.accountId === post.accountId)) return false;
   if (post.replyTargetId == null && isReply(post)) return false;
   if (post.replyTarget != null) {
@@ -214,11 +216,7 @@ export async function appendPostToTimelines(
     typeof schema,
     ExtractTablesWithRelations<typeof schema>
   >,
-  post: Post & {
-    sharing: (Post & { mentions: Mention[] }) | null;
-    mentions: Mention[];
-    replyTarget: Post | null;
-  },
+  post: TimelinePost,
   { reconcile = false }: { reconcile?: boolean } = {},
 ): Promise<void> {
   const owners = await db.query.accountOwners.findMany({
@@ -250,12 +248,12 @@ export async function appendPostToTimelines(
       members: true,
     },
   });
-  // Keep cached memberships hidden by other rules, such as a temporary mute.
+  // Decide whether the reply relationship changes membership independently
+  // of visibility and temporary moderation.
   const topLevel =
     reconcile && isReply(post)
       ? { ...post, replyTarget: null, replyTargetId: null, inReplyToIri: null }
       : null;
-  const parentAuthorId = post.replyTarget?.accountId;
   for (const owner of owners) {
     if (shouldIncludePostInTimeline(post, owner)) {
       await db
@@ -267,11 +265,8 @@ export async function appendPostToTimelines(
         .onConflictDoNothing();
     } else if (
       topLevel != null &&
-      shouldIncludePostInTimeline(topLevel, owner) &&
-      !owner.account.following.some(
-        (follow) =>
-          follow.followingId === parentAuthorId && isApprovedFollow(follow),
-      )
+      matchesHomeTimeline(topLevel, owner) &&
+      !matchesHomeTimeline(post, owner, { checkParentModeration: false })
     ) {
       await db
         .delete(schema.timelinePosts)
@@ -292,7 +287,11 @@ export async function appendPostToTimelines(
           postId: post.id,
         })
         .onConflictDoNothing();
-    } else if (topLevel != null && shouldIncludePostInList(topLevel, list)) {
+    } else if (
+      topLevel != null &&
+      matchesListTimeline(topLevel, list) &&
+      !matchesListTimeline(post, list)
+    ) {
       await db
         .delete(schema.listPosts)
         .where(
