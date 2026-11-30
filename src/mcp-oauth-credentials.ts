@@ -356,15 +356,17 @@ export async function revokeMcpOAuthToken(
 export async function disconnectMcpOAuthConnection(
   accountOwnerId: Uuid,
   connectionId: Uuid,
-): Promise<void> {
-  await db
+): Promise<boolean> {
+  const [removed] = await db
     .delete(mcpOAuthConnections)
     .where(
       and(
         eq(mcpOAuthConnections.id, connectionId),
         eq(mcpOAuthConnections.accountOwnerId, accountOwnerId),
       ),
-    );
+    )
+    .returning({ id: mcpOAuthConnections.id });
+  return removed != null;
 }
 
 export async function pruneMcpOAuthConnections(): Promise<void> {
