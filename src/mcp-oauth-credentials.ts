@@ -44,6 +44,7 @@ type IssuedTokens = {
   refreshToken?: string;
 };
 const issuanceExpired = Symbol("MCP access token expired during issuance");
+type TemporaryIssuanceFailure = "temporarily_unavailable";
 
 export async function issueMcpOAuthGrant(
   grant: Omit<
@@ -72,11 +73,11 @@ async function databaseNow(tx: Transaction): Promise<Date> {
 
 async function withTokenIssuance<T>(
   issue: (tx: Transaction) => Promise<T>,
-): Promise<T | null> {
+): Promise<T | TemporaryIssuanceFailure> {
   try {
     return await db.transaction(issue);
   } catch (error) {
-    if (error === issuanceExpired) return null;
+    if (error === issuanceExpired) return "temporarily_unavailable";
     throw error;
   }
 }
@@ -138,7 +139,7 @@ export async function exchangeMcpOAuthGrant(
     verifier: string;
     redirectUri?: string;
   },
-): Promise<IssuedTokens | null> {
+): Promise<IssuedTokens | TemporaryIssuanceFailure | null> {
   if (!codePattern.test(input.code) || !verifierPattern.test(input.verifier)) {
     return null;
   }
@@ -216,7 +217,7 @@ export async function refreshMcpOAuthToken(
     refreshToken: string;
     requestedScopes?: string[];
   },
-): Promise<IssuedTokens | "invalid_scope" | null> {
+): Promise<IssuedTokens | TemporaryIssuanceFailure | "invalid_scope" | null> {
   if (!refreshPattern.test(input.refreshToken)) return null;
   const hash = digest(input.refreshToken);
   return await withTokenIssuance(async (tx) => {

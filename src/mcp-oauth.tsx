@@ -599,6 +599,8 @@ export function createMcpOAuth(
     } else {
       return c.json({ error: "invalid_request" }, 400);
     }
+    if (token === "temporarily_unavailable")
+      return c.json({ error: token }, 503);
     if (token == null) return c.json({ error: "invalid_grant" }, 400);
     return c.json({
       access_token: token.accessToken,

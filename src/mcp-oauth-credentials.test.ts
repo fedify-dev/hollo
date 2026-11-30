@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 
 import { eq, sql } from "drizzle-orm";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanDatabase } from "../tests/helpers";
 import { createAccount } from "../tests/helpers/oauth";
 import { db, type Transaction } from "./db";
+import { createMcpOAuth } from "./mcp-oauth";
 import {
   authenticateMcpOAuthToken,
   exchangeMcpOAuthGrant,
@@ -22,9 +23,13 @@ import {
   mcpOAuthTokens,
 } from "./schema";
 
+const config = vi.hoisted(() => ({ accessTokenTtl: 120 }));
+
 vi.mock("./env", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./env")>()),
-  MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS: 120,
+  get MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS() {
+    return config.accessTokenTtl;
+  },
 }));
 
 const resource = new URL("https://hollo.test/mcp");
@@ -74,7 +79,9 @@ describe("MCP OAuth credential storage", () => {
       exchangeMcpOAuthGrant(input),
     ]);
     expect(results.filter((result) => result != null)).toHaveLength(1);
-    const issued = results.find((result) => result != null)!;
+    const issued = results.find(
+      (result) => result != null && typeof result !== "string",
+    )!;
     expect(issued.expiresIn).toBe(120);
     const [stored] = await db
       .select({ expires: mcpOAuthTokens.expires })
@@ -106,6 +113,9 @@ describe("MCP OAuth credential storage", () => {
 
 describe("MCP OAuth connections", () => {
   beforeEach(cleanDatabase);
+  afterEach(() => {
+    config.accessTokenTtl = 120;
+  });
 
   async function approve(idleDays: number, maximumDays: number) {
     const owner = await createAccount();
@@ -132,9 +142,14 @@ describe("MCP OAuth connections", () => {
   async function connect(idleDays = 30, maximumDays = 90) {
     const { owner, code } = await approve(idleDays, maximumDays);
     const tokens = await exchange(code);
-    expect(tokens?.refreshToken).toBeDefined();
+    if (
+      tokens == null ||
+      typeof tokens === "string" ||
+      tokens.refreshToken == null
+    )
+      throw new Error("Connection issuance failed");
     const [connection] = await db.select().from(mcpOAuthConnections);
-    return { owner, code, connection, tokens: tokens! };
+    return { owner, code, connection, tokens };
   }
 
   const refresh = (
@@ -219,7 +234,7 @@ describe("MCP OAuth connections", () => {
     const first = await refresh(tokens.refreshToken!, {
       requestedScopes: ["mcp:read"],
     });
-    if (first == null || first === "invalid_scope")
+    if (first == null || typeof first === "string")
       throw new Error("Refresh failed");
     expect(first.refreshToken).not.toBe(tokens.refreshToken);
     expect(first.scopes).toEqual(["mcp:read"]);
@@ -246,7 +261,7 @@ describe("MCP OAuth connections", () => {
       absoluteExpires: sql`clock_timestamp() + interval '11 seconds'`,
     });
     const renewed = await refresh(tokens.refreshToken!);
-    if (renewed == null || renewed === "invalid_scope")
+    if (renewed == null || typeof renewed === "string")
       throw new Error("Refresh failed");
     expect(renewed.expiresIn).toBeGreaterThan(0);
     expect(renewed.expiresIn).toBeLessThanOrEqual(11);
@@ -274,7 +289,7 @@ describe("MCP OAuth connections", () => {
       refresh(tokens.refreshToken!),
     ]);
     const [issued] = results.filter(
-      (result) => result != null && result !== "invalid_scope",
+      (result) => result != null && typeof result !== "string",
     );
     expect(results.filter((result) => result != null)).toHaveLength(1);
     expect(await authenticate(issued.accessToken)).toBeNull();
@@ -305,37 +320,47 @@ describe("MCP OAuth connections", () => {
     expect(await completeRefresh).toBeNull();
   });
 
-  it("rolls back a rotation when the access token expires during issuance", async () => {
+  it("lets a client retry when the access token expires during refresh", async () => {
     const { connection, tokens } = await connect();
-    const [original] = await db
-      .update(mcpOAuthConnections)
-      .set({
-        expires: sql`statement_timestamp() + interval '3 seconds'`,
-        absoluteExpires: sql`statement_timestamp() + interval '4 seconds'`,
-      })
-      .where(eq(mcpOAuthConnections.id, connection.id))
-      .returning();
-    let pending: ReturnType<typeof refresh> | undefined;
+    const issuer = createMcpOAuth(resource.origin);
+    const requestRefresh = () =>
+      issuer.request("/oauth/mcp/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          refresh_token: tokens.refreshToken!,
+          client_id: clientId,
+          resource: resource.href,
+        }),
+      });
+    config.accessTokenTtl = 2;
+    let pending: ReturnType<typeof requestRefresh> | undefined;
     try {
       await db.transaction(async (tx) => {
         await tx.execute(sql`LOCK TABLE ${mcpOAuthTokens} IN SHARE MODE`);
-        pending = refresh(tokens.refreshToken!);
+        pending = requestRefresh();
         await waitForBlockedTransaction(tx);
-        await tx.execute(
-          sql`SELECT pg_sleep_until(${original.absoluteExpires.toISOString()}::timestamptz)`,
-        );
+        await tx.execute(sql`SELECT pg_sleep(2)`);
       });
     } finally {
       await pending;
     }
-    expect(await pending).toBeNull();
+    const delayed = (await pending)!;
+    expect(delayed.status).toBe(503);
+    expect(delayed.headers.get("Cache-Control")).toBe("no-store");
+    expect(await delayed.json()).toEqual({ error: "temporarily_unavailable" });
     expect(await db.select().from(mcpOAuthRefreshTokens)).toMatchObject([
       { consumed: null },
     ]);
     expect(await db.select().from(mcpOAuthTokens)).toHaveLength(1);
     expect(await db.select().from(mcpOAuthConnections)).toMatchObject([
-      { expires: original.expires },
+      { expires: connection.expires },
     ]);
+    const retried = await requestRefresh();
+    expect(retried.status).toBe(200);
+    const pair = await retried.json();
+    expect(pair).toMatchObject({ refresh_token: expect.any(String) });
+    expect(pair.refresh_token).not.toBe(tokens.refreshToken);
   }, 10_000);
 
   it("cannot issue a valid token after a concurrent disconnect", async () => {
@@ -346,9 +371,9 @@ describe("MCP OAuth connections", () => {
     ]);
     expect(await authenticate(tokens.accessToken)).toBeNull();
     expect(await refresh(tokens.refreshToken!)).toBeNull();
-    expect(rotated).not.toBe("invalid_scope");
+    expect(typeof rotated).not.toBe("string");
     const active =
-      rotated != null && rotated !== "invalid_scope"
+      rotated != null && typeof rotated !== "string"
         ? await authenticate(rotated.accessToken)
         : null;
     expect(active).toBeNull();
@@ -378,7 +403,11 @@ describe("MCP OAuth connections", () => {
         clientId,
         resource: resource.href,
       });
-      if (sibling?.refreshToken == null)
+      if (
+        sibling == null ||
+        typeof sibling === "string" ||
+        sibling.refreshToken == null
+      )
         throw new Error("Second connection failed");
 
       if (method === "dashboard") {
