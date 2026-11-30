@@ -474,6 +474,95 @@ export const accessTokens = pgTable(
 export type AccessToken = typeof accessTokens.$inferSelect;
 export type NewAccessToken = typeof accessTokens.$inferInsert;
 
+export const mcpScopeEnum = pgEnum("mcp_scope", [
+  "mcp:read",
+  "mcp:bookmarks",
+  "mcp:timelines",
+  "mcp:followers",
+  "mcp:direct",
+]);
+
+export type McpScope = (typeof mcpScopeEnum.enumValues)[number];
+
+export const mcpManualTokens = pgTable(
+  "mcp_manual_tokens",
+  {
+    id: uuid("id").$type<Uuid>().primaryKey(),
+    hash: text("hash").notNull().unique(),
+    name: varchar("name", { length: 128 }).notNull(),
+    accountOwnerId: uuid("account_owner_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => accountOwners.id, { onDelete: "cascade" }),
+    scopes: mcpScopeEnum("scopes").array().notNull(),
+    created: timestamp("created", { withTimezone: true })
+      .notNull()
+      .default(currentTimestamp),
+    expires: timestamp("expires", { withTimezone: true }).notNull(),
+    revoked: timestamp("revoked", { withTimezone: true }),
+  },
+  (table) => [index().on(table.accountOwnerId, table.created, table.id)],
+);
+
+export const mcpOAuthClients = pgTable("mcp_oauth_clients", {
+  id: uuid("id").$type<Uuid>().primaryKey(),
+  name: varchar("name", { length: 128 }).notNull(),
+  redirectUris: text("redirect_uris").array().notNull(),
+});
+
+export const mcpOAuthGrants = pgTable(
+  "mcp_oauth_grants",
+  {
+    hash: text("hash").primaryKey(),
+    clientId: text("client_id").notNull(),
+    redirectUri: text("redirect_uri").notNull(),
+    resource: text("resource").notNull(),
+    challenge: text("challenge").notNull(),
+    accountOwnerId: uuid("account_owner_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => accountOwners.id, { onDelete: "cascade" }),
+    scopes: mcpScopeEnum("scopes").array().notNull(),
+    expires: timestamp("expires", { withTimezone: true }).notNull(),
+  },
+  (table) => [index().on(table.accountOwnerId), index().on(table.expires)],
+);
+
+export const mcpOAuthTokens = pgTable(
+  "mcp_oauth_tokens",
+  {
+    hash: text("hash").primaryKey(),
+    clientId: text("client_id").notNull(),
+    resource: text("resource").notNull(),
+    accountOwnerId: uuid("account_owner_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => accountOwners.id, { onDelete: "cascade" }),
+    scopes: mcpScopeEnum("scopes").array().notNull(),
+    expires: timestamp("expires", { withTimezone: true }).notNull(),
+  },
+  (table) => [index().on(table.accountOwnerId), index().on(table.expires)],
+);
+
+// MCP-only observations do not change Mastodon's API or the stored post.
+export const mcpPostObservations = pgTable("mcp_post_observations", {
+  iri: text("iri").primaryKey(),
+  suppressed: boolean("suppressed").notNull(),
+  startedAt: timestamp("started_at", {
+    withTimezone: true,
+    mode: "string",
+  }).notNull(),
+});
+
+// A committed, MCP-only fence precedes remote verification of a stored post.
+export const mcpPostChecks = pgTable("mcp_post_checks", {
+  iri: text("iri").primaryKey(),
+  startedAt: timestamp("started_at", {
+    withTimezone: true,
+    mode: "string",
+  }).notNull(),
+});
+
 export const postTypeEnum = pgEnum("post_type", [
   "Article",
   "Note",

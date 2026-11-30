@@ -816,9 +816,8 @@ emojis.post(
         if (existingEmoji != null) return "duplicate";
 
         imageWriteStarted = true;
-        await disk.putStream(imageKey, fileStream(image), {
+        await disk.put(imageKey, Buffer.from(await image.arrayBuffer()), {
           contentType: image.type,
-          contentLength: image.size,
           visibility: "public",
         });
 

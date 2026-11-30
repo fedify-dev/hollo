@@ -10,6 +10,7 @@ import { strToU8, Zip, ZipPassThrough, zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanDatabase, getFixtureFile } from "../tests/helpers";
+import { EMOJI_IMPORT_MAX_ENTRY_COUNT } from "./custom-emoji-import-config";
 import { registerCustomEmojiImports } from "./custom-emoji-import-tasks";
 import db from "./db";
 import {
@@ -24,6 +25,7 @@ vi.mock("./storage-config", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./storage-config")>()),
   EMOJI_IMPORT_DISK: "fs",
   EMOJI_IMPORT_FS_PATH: process.cwd(),
+  CANONICAL_EMOJI_IMPORT_FS_PATH: process.cwd(),
 }));
 
 class TestQueue implements MessageQueue {
@@ -103,6 +105,45 @@ describe("Custom emoji import tasks", () => {
     vi.restoreAllMocks();
     drive.restore();
     drive.restore("emojiImports");
+  });
+
+  it("rejects an oversized manifest before validating its entries", async () => {
+    const archiveDisk = drive.fake("emojiImports");
+    const jobId = uuidv7();
+    const archiveKey = `emoji-imports/${jobId}/archive.zip`;
+    await archiveDisk.put(
+      archiveKey,
+      zipSync({
+        "meta.json": strToU8(
+          JSON.stringify({
+            emojis: Array(EMOJI_IMPORT_MAX_ENTRY_COUNT + 1).fill(null),
+          }),
+        ),
+      }),
+    );
+    await db.insert(customEmojiImportJobs).values({
+      id: jobId,
+      archiveKey,
+      status: "pending",
+    });
+    const f = fixture();
+    await f.tasks.enqueue(f.ctx, jobId);
+    await f.run();
+
+    const job = await db.query.customEmojiImportJobs.findFirst({
+      where: { id: { eq: jobId } },
+    });
+    expect(job).toMatchObject({
+      status: "failed",
+      error:
+        "The custom emoji import failed. Check the server logs for details.",
+    });
+    expect(
+      await db
+        .select()
+        .from(customEmojiImportResults)
+        .where(eq(customEmojiImportResults.jobId, jobId)),
+    ).toHaveLength(0);
   });
 
   it.each(["meta.json", "emoji-pack/meta.json", "emoji-pack/cat.png"])(
@@ -698,6 +739,43 @@ describe("Custom emoji import tasks", () => {
       archiveCleanupPending: false,
     });
   });
+
+  it("recovers expired leases even when archive deletion stalls", async () => {
+    const archiveDisk = drive.fake("emojiImports");
+    const expiredId = uuidv7();
+    const completedId = uuidv7();
+    await db.insert(customEmojiImportJobs).values([
+      {
+        id: expiredId,
+        archiveKey: `emoji-imports/${expiredId}/archive.zip`,
+        status: "processing",
+        leaseExpiresAt: new Date(0),
+      },
+      {
+        id: completedId,
+        archiveKey: `emoji-imports/${completedId}/archive.zip`,
+        status: "completed",
+        completed: new Date(),
+      },
+    ]);
+    vi.spyOn(archiveDisk, "delete").mockImplementation(
+      () => new Promise<void>(() => {}),
+    );
+    const f = fixture();
+    await f.tasks.recover(f.ctx);
+
+    expect(f.queue.messages).toHaveLength(1);
+    expect(
+      await db.query.customEmojiImportJobs.findFirst({
+        where: { id: { eq: expiredId } },
+      }),
+    ).toMatchObject({ status: "pending" });
+    expect(
+      await db.query.customEmojiImportJobs.findFirst({
+        where: { id: { eq: completedId } },
+      }),
+    ).toMatchObject({ archiveCleanupPending: true });
+  }, 15_000);
 
   it("does not recover a job with a live lease", async () => {
     const jobId = uuidv7();

@@ -1,6 +1,12 @@
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -27,6 +33,7 @@ describe("emoji import storage configuration", () => {
   it.each([
     ["/var/lib/hollo/media", "/var/lib/hollo/media"],
     ["/var/lib/hollo/media", "/var/lib/hollo/media/emoji-imports"],
+    ["/var/lib/hollo/private/emoji-imports", "/var/lib/hollo/private"],
     ["media", "media/emoji-imports"],
   ])(
     "rejects an emoji import path inside public filesystem storage",
@@ -48,11 +55,39 @@ describe("emoji import storage configuration", () => {
     expect(config.EMOJI_IMPORT_DISK).toBe("fs");
   });
 
-  it("resolves both relative paths against the working directory", async () => {
+  it("permits sibling paths with a shared prefix", async () => {
+    vi.stubEnv("FS_STORAGE_PATH", "/var/lib/hollo/media");
+    vi.stubEnv("EMOJI_IMPORT_FS_PATH", "/var/lib/hollo/media-private");
+
+    await expect(loadStorageConfig()).resolves.toMatchObject({
+      EMOJI_IMPORT_DISK: "fs",
+    });
+  });
+
+  it("rejects an empty filesystem storage path", async () => {
+    vi.stubEnv("DRIVE_DISK", "fs");
+    vi.stubEnv("FS_STORAGE_PATH", "");
+
+    await expect(loadStorageConfig()).rejects.toThrow(
+      "FS_STORAGE_PATH must not be empty",
+    );
+  });
+
+  it("preserves an absolute filesystem storage path", async () => {
+    const storagePath = "/var/lib/hollo/media";
+    vi.stubEnv("FS_STORAGE_PATH", storagePath);
+
+    const config = await loadStorageConfig();
+    expect(config.FS_STORAGE_PATH).toBe(storagePath);
+  });
+
+  it("resolves relative filesystem storage from the former driver base", async () => {
     vi.stubEnv("FS_STORAGE_PATH", "media");
     vi.stubEnv("EMOJI_IMPORT_FS_PATH", "private/imports");
     const config = await loadStorageConfig();
-    expect(config.FS_STORAGE_PATH).toBe(resolve("media"));
+    expect(config.FS_STORAGE_PATH).toBe(
+      resolve(dirname(import.meta.dirname), "media"),
+    );
     expect(config.EMOJI_IMPORT_FS_PATH).toBe(resolve("private/imports"));
   });
 
@@ -82,6 +117,33 @@ describe("emoji import storage configuration", () => {
       await expect(loadStorageConfig()).resolves.toMatchObject({
         EMOJI_IMPORT_DISK: "fs",
       });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses a private directory symlink and rejects a public directory symlink", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hollo-storage-"));
+    try {
+      const publicPath = join(dir, "public");
+      const privatePath = join(dir, "private");
+      const alias = join(dir, "alias");
+      mkdirSync(publicPath);
+      mkdirSync(privatePath);
+      symlinkSync(privatePath, alias);
+      const publicAlias = join(dir, "public-link");
+      symlinkSync(publicPath, publicAlias);
+      vi.stubEnv("FS_STORAGE_PATH", publicPath);
+      vi.stubEnv("EMOJI_IMPORT_FS_PATH", alias);
+      const config = await loadStorageConfig();
+      expect(config.CANONICAL_EMOJI_IMPORT_FS_PATH).toBe(
+        realpathSync(privatePath),
+      );
+      await expect(import("./storage")).resolves.toBeDefined();
+      vi.stubEnv("EMOJI_IMPORT_FS_PATH", publicAlias);
+      await expect(loadStorageConfig()).rejects.toThrow(
+        "EMOJI_IMPORT_FS_PATH must be outside FS_STORAGE_PATH",
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -155,6 +155,17 @@ To be released.
     14 adds post-quantum ML-DSA passkey support on runtimes that provide the
     algorithms.  \[[GHSA-2g3p-m8c9-hhwh], [GHSA-j3h4-m3m2-7p7j]]
 
+ -  Added an opt-in Model Context Protocol (MCP) endpoint at `/mcp`.  Set
+    `MCP=true` to enable it and open **MCP** in the dashboard to issue or
+    revoke manual access tokens or preregister an OAuth client.  Clients that
+    publish a Client ID Metadata Document can connect without preregistration.
+    Hollo accepts the public-client OAuth method advertised by ChatGPT.
+    The tools can search public and unlisted posts and look up accounts and
+    threads.  Separate permissions grant access to bookmarks and timelines.
+    Optional permissions let clients read followers-only posts you can see
+    and open direct messages by URL.  The tools cannot post, follow, or take
+    other actions as you.  [[#707], [#708], [#711]]
+
  -  Added `from:me` to search posts from the account you're signed in to.
     To search for posts by accounts with the username `me`, use `from:@me`.
     [[#702], [#703]]
@@ -175,6 +186,10 @@ To be released.
     `meta.json`, directories, and `__MACOSX/`)
     (`EMOJI_IMPORT_MAX_ENTRY_COUNT`), and 250 MiB extracted
     (`EMOJI_IMPORT_MAX_EXTRACTED_BYTES`).  [[#686], [#688] by nove-b\]
+
+ -  Administrators can now change their login password on the dashboard's
+    *Auth* page. Existing sign-ins and authorized apps stay active.
+    [[#709], [#710]]
 
  -  Changed the HTTP server to avoid buffering entire uploads and incoming
     activities before handling them behind a reverse proxy.  Shutdown now waits
@@ -239,6 +254,11 @@ To be released.
 [#688]: https://github.com/fedify-dev/hollo/pull/688
 [#702]: https://github.com/fedify-dev/hollo/issues/702
 [#703]: https://github.com/fedify-dev/hollo/pull/703
+[#707]: https://github.com/fedify-dev/hollo/issues/707
+[#708]: https://github.com/fedify-dev/hollo/pull/708
+[#709]: https://github.com/fedify-dev/hollo/issues/709
+[#710]: https://github.com/fedify-dev/hollo/pull/710
+[#711]: https://github.com/fedify-dev/hollo/pull/711
 
 
 Version 0.9.26

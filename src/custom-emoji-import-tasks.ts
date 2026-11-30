@@ -26,6 +26,30 @@ const LEASE_DURATION_MS = 5 * 60_000;
 const LEASE_HEARTBEAT_MS = 60_000;
 const QUEUE_HIGH_WATER = 200;
 const RECOVERY_BATCH = 100;
+const ARCHIVE_DELETE_TIMEOUT_MS = 10_000;
+
+class ArchiveDeleteTimeoutError extends Error {
+  constructor() {
+    super("Timed out deleting custom emoji import archive");
+  }
+}
+
+async function withArchiveDeleteTimeout(operation: Promise<void>) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      operation,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new ArchiveDeleteTimeoutError()),
+          ARCHIVE_DELETE_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 class LeaseLostError extends Error {
   constructor() {
@@ -167,6 +191,16 @@ export function registerCustomEmojiImports(
       const rawMeta: unknown = JSON.parse(
         new TextDecoder("utf-8", { fatal: true }).decode(metaContents),
       );
+
+      if (
+        rawMeta != null &&
+        typeof rawMeta === "object" &&
+        "emojis" in rawMeta &&
+        Array.isArray(rawMeta.emojis) &&
+        rawMeta.emojis.length > EMOJI_IMPORT_MAX_ENTRY_COUNT
+      ) {
+        throw new Error("Emoji manifest contains too many entries");
+      }
 
       const parsedMeta = misskeyPackedEmojiMetaSchema.safeParse(rawMeta);
 
@@ -660,10 +694,6 @@ export function registerCustomEmojiImports(
 
   async function recover(ctx: Context<void>) {
     if (signal?.aborted) return;
-    await cleanupExpiredFailedImports();
-    await cleanupCompletedArchives();
-    if (signal?.aborted) return;
-
     await db
       .update(customEmojiImportJobs)
       .set({
@@ -695,6 +725,8 @@ export function registerCustomEmojiImports(
       if (signal?.aborted) return;
       await enqueue(ctx, job.id);
     }
+    await cleanupExpiredFailedImports();
+    await cleanupCompletedArchives();
   }
 
   const FAILED_IMPORT_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -718,7 +750,7 @@ export function registerCustomEmojiImports(
     for (const job of jobs) {
       if (signal?.aborted) return;
       try {
-        await archiveDisk.delete(job.archiveKey);
+        await withArchiveDeleteTimeout(archiveDisk.delete(job.archiveKey));
         await db
           .update(customEmojiImportJobs)
           .set({ archiveCleanupPending: false })
@@ -733,6 +765,7 @@ export function registerCustomEmojiImports(
           "Failed to delete custom emoji import archive {archiveKey}: {error}",
           { archiveKey: job.archiveKey, error },
         );
+        if (error instanceof ArchiveDeleteTimeoutError) return;
       }
     }
   }
@@ -774,7 +807,7 @@ export function registerCustomEmojiImports(
             )
             .for("update");
           if (locked == null) return;
-          await archiveDisk.delete(locked.archiveKey);
+          await withArchiveDeleteTimeout(archiveDisk.delete(locked.archiveKey));
           await tx
             .delete(customEmojiImportJobs)
             .where(eq(customEmojiImportJobs.id, job.id));
@@ -784,6 +817,7 @@ export function registerCustomEmojiImports(
           "Failed to clean up expired custom emoji import {jobId}: {error}",
           { jobId: job.id, error },
         );
+        if (error instanceof ArchiveDeleteTimeoutError) return;
       }
     }
   }

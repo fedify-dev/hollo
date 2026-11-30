@@ -6,8 +6,8 @@ import { FSDriver } from "flydrive/drivers/fs";
 
 import {
   DRIVE_DISK,
+  CANONICAL_EMOJI_IMPORT_FS_PATH,
   EMOJI_IMPORT_DISK,
-  EMOJI_IMPORT_FS_PATH,
   FS_STORAGE_PATH,
   S3_EMOJI_IMPORT_BUCKET,
   STORAGE_URL_BASE,
@@ -68,7 +68,7 @@ function validateS3Configuration(
 }
 
 if (EMOJI_IMPORT_DISK === "fs") {
-  validateFsStoragePath(EMOJI_IMPORT_FS_PATH, "EMOJI_IMPORT_FS_PATH");
+  validateFsStoragePath(CANONICAL_EMOJI_IMPORT_FS_PATH, "EMOJI_IMPORT_FS_PATH");
 } else if (EMOJI_IMPORT_DISK === "s3") {
   validateS3Configuration(S3_EMOJI_IMPORT_BUCKET, "S3_EMOJI_IMPORT_BUCKET");
 }
@@ -137,7 +137,7 @@ export const drive = new DriveManager({
     emojiImports: () => {
       if (EMOJI_IMPORT_DISK === "fs") {
         const storagePath = validateFsStoragePath(
-          EMOJI_IMPORT_FS_PATH,
+          CANONICAL_EMOJI_IMPORT_FS_PATH,
           "EMOJI_IMPORT_FS_PATH",
         );
         return new FSDriver({

@@ -1,12 +1,26 @@
+import { createHmac } from "node:crypto";
+
 import { zValidator } from "@hono/zod-validator";
 import { getLogger } from "@logtape/logtape";
 import { count, desc, eq, inArray, max, sql } from "drizzle-orm";
-import { Hono } from "hono";
-import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
+import { type Context, Hono } from "hono";
+import {
+  deleteCookie,
+  getCookie,
+  getSignedCookie,
+  setSignedCookie,
+} from "hono/cookie";
 import { csrf } from "hono/csrf";
 import type { HOTP, TOTP } from "otpauth";
 import { z } from "zod";
 
+import { changeAdminPassword } from "../admin-password";
+import {
+  ChangePasswordForm,
+  type ChangePasswordFormProps,
+  MIN_NEW_PASSWORD_LENGTH,
+  NEW_PASSWORD_HINT,
+} from "../components/ChangePasswordForm";
 import { DashboardLayout } from "../components/DashboardLayout";
 import db from "../db";
 import { SECRET_KEY } from "../env";
@@ -36,6 +50,11 @@ const logger = getLogger(["hollo", "pages", "auth"]);
 
 const PASSKEY_REG_COOKIE = "passkey_reg";
 const PASSKEY_REG_MAX_AGE_SECONDS = 5 * 60;
+const PASSWORD_CHANGED_COOKIE = "password_changed";
+const PASSWORD_CHANGED_COOKIE_KEY = createHmac("sha256", SECRET_KEY)
+  .update("hollo:password-changed-cookie")
+  .digest("hex");
+const PASSWORD_CHANGED_MAX_AGE_SECONDS = 60;
 
 const auth = new Hono();
 
@@ -319,16 +338,51 @@ async function loadAuthorizedApps(page: number): Promise<AuthorizedApps> {
   return { apps, page, hasNext, truncated };
 }
 
-auth.get("/", async (c) => {
+async function loadAuthPageData(page: number) {
   const totp = await db.query.totps.findFirst();
-  const passkeysList = await db.query.passkeys.findMany({
+  const registeredPasskeys = await db.query.passkeys.findMany({
     orderBy: (p, { desc }) => [desc(p.created)],
   });
-  const authorizedApps = await loadAuthorizedApps(
-    parsePage(c.req.query("apps")),
+  const authorizedApps = await loadAuthorizedApps(page);
+  return { totp, passkeys: registeredPasskeys, authorizedApps };
+}
+
+function passwordChangedCookieOptions(c: Context) {
+  return {
+    path: "/auth",
+    httpOnly: true,
+    sameSite: "Lax" as const,
+    secure: new URL(c.req.url).protocol === "https:",
+  };
+}
+
+async function consumePasswordChangedNotice(c: Context): Promise<boolean> {
+  if (getCookie(c, PASSWORD_CHANGED_COOKIE) == null) return false;
+  deleteCookie(c, PASSWORD_CHANGED_COOKIE, passwordChangedCookieOptions(c));
+  const notice = await getSignedCookie(
+    c,
+    PASSWORD_CHANGED_COOKIE_KEY,
+    PASSWORD_CHANGED_COOKIE,
   );
+  if (typeof notice !== "string") return false;
+  const [purpose, session, expiresAt, extra] = notice.split("|");
+  const login = await getSignedCookie(c, SECRET_KEY, "login");
+  return (
+    purpose === PASSWORD_CHANGED_COOKIE &&
+    typeof login === "string" &&
+    session === login &&
+    extra == null &&
+    Number.isSafeInteger(Number(expiresAt)) &&
+    Number(expiresAt) > Date.now()
+  );
+}
+
+auth.get("/", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  const data = await loadAuthPageData(parsePage(c.req.query("apps")));
+  const passwordChange = { changed: await consumePasswordChangedNotice(c) };
   const open = c.req.query("open");
-  if (totp == null && open === "2fa") {
+  if (data.totp == null && open === "2fa") {
     const credential = await db.query.credentials.findFirst();
     if (credential == null) return c.redirect("/setup");
     const { Secret, TOTP } = await import("otpauth");
@@ -342,20 +396,124 @@ auth.get("/", async (c) => {
     });
     logger.debug("The TOTP token: {token}", { token: totp.generate() });
     return c.html(
-      <AuthPage
-        tfa={{ totp }}
-        passkeys={passkeysList}
-        authorizedApps={authorizedApps}
-      />,
+      <AuthPage {...data} tfa={{ totp }} passwordChange={passwordChange} />,
     );
   }
-  return c.html(
-    <AuthPage
-      totp={totp}
-      passkeys={passkeysList}
-      authorizedApps={authorizedApps}
-    />,
-  );
+  return c.html(<AuthPage {...data} passwordChange={passwordChange} />);
+});
+
+const passwordChangeSchema = z.object({
+  currentPassword: z.tuple([z.string()], {
+    error: "Enter the current password.",
+  }),
+  newPassword: z.tuple(
+    [z.string().min(MIN_NEW_PASSWORD_LENGTH, NEW_PASSWORD_HINT)],
+    { error: NEW_PASSWORD_HINT },
+  ),
+  confirmation: z.tuple([z.string()], { error: "Confirm the new password." }),
+});
+
+auth.post("/", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  const mediaType = c.req
+    .header("Content-Type")
+    ?.split(";", 1)[0]
+    .trim()
+    .toLowerCase();
+  if (mediaType !== "application/x-www-form-urlencoded") {
+    return c.text("Unsupported form content type.", 415);
+  }
+
+  let form: FormData;
+  try {
+    form = await c.req.formData();
+  } catch {
+    return c.text("Invalid form data.", 400);
+  }
+
+  const renderForm = async (
+    passwordChange: ChangePasswordFormProps,
+    status: 400 | 409,
+  ) =>
+    c.html(
+      <AuthPage
+        {...await loadAuthPageData(0)}
+        passwordChange={passwordChange}
+      />,
+      status,
+    );
+  const parsed = passwordChangeSchema.safeParse({
+    currentPassword: form.getAll("current_password"),
+    newPassword: form.getAll("new_password"),
+    confirmation: form.getAll("new_password_confirm"),
+  });
+  if (!parsed.success) {
+    const { fieldErrors } = z.flattenError(parsed.error);
+    return renderForm(
+      {
+        errors: {
+          currentPassword: fieldErrors.currentPassword?.[0],
+          newPassword: fieldErrors.newPassword?.[0],
+          confirmation: fieldErrors.confirmation?.[0],
+        },
+      },
+      400,
+    );
+  }
+  const {
+    currentPassword: [currentPassword],
+    newPassword: [newPassword],
+    confirmation: [confirmation],
+  } = parsed.data;
+  if (newPassword !== confirmation) {
+    return renderForm(
+      { errors: { confirmation: "Passwords do not match." } },
+      400,
+    );
+  }
+  const login = await getSignedCookie(c, SECRET_KEY, "login");
+  if (typeof login !== "string") {
+    return c.redirect(`/login?next=${encodeURIComponent(c.req.url)}`);
+  }
+  switch (await changeAdminPassword(currentPassword, newPassword)) {
+    case "missing":
+      return c.redirect("/setup", 303);
+    case "ambiguous":
+      return renderForm(
+        { error: "The administrator password could not be changed." },
+        409,
+      );
+    case "incorrect":
+      return renderForm(
+        { errors: { currentPassword: "Current password is incorrect." } },
+        400,
+      );
+    case "unchanged":
+      return renderForm(
+        { errors: { newPassword: "Choose a different password." } },
+        400,
+      );
+    case "conflict":
+      return renderForm(
+        {
+          error:
+            "The password has changed. Enter the current password and try again.",
+        },
+        409,
+      );
+    case "changed":
+      await setSignedCookie(
+        c,
+        PASSWORD_CHANGED_COOKIE,
+        `${PASSWORD_CHANGED_COOKIE}|${login}|${Date.now() + PASSWORD_CHANGED_MAX_AGE_SECONDS * 1000}`,
+        PASSWORD_CHANGED_COOKIE_KEY,
+        {
+          ...passwordChangedCookieOptions(c),
+          maxAge: PASSWORD_CHANGED_MAX_AGE_SECONDS,
+        },
+      );
+      return c.redirect("/auth", 303);
+  }
 });
 
 auth.post(
@@ -577,6 +735,7 @@ interface AuthPageProps {
   };
   passkeys: Passkey[];
   authorizedApps: AuthorizedApps;
+  passwordChange?: ChangePasswordFormProps;
 }
 
 async function AuthPage({
@@ -584,6 +743,7 @@ async function AuthPage({
   tfa,
   passkeys,
   authorizedApps,
+  passwordChange,
 }: AuthPageProps) {
   const tokenTotal = authorizedApps.apps.reduce(
     (total, app) => total + app.tokenCount,
@@ -603,7 +763,9 @@ async function AuthPage({
         </p>
       </header>
 
-      <section class="rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
+      <ChangePasswordForm {...passwordChange} />
+
+      <section class="mt-6 rounded-xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-neutral-900">
         <header class="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 class="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
@@ -1032,6 +1194,9 @@ async function AuthPage({
 
       <script src="/public/simplewebauthn-browser.umd.js" defer />
       <script src="/public/passkey.js" defer />
+      {passwordChange?.errors?.currentPassword != null && (
+        <script src="/public/change-password.js" defer />
+      )}
     </DashboardLayout>
   );
 }

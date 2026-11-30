@@ -28,8 +28,6 @@ if (
 
 // oxlint-disable-next-line typescript/dot-notation
 const fsStoragePath = process.env["FS_STORAGE_PATH"];
-export const FS_STORAGE_PATH =
-  fsStoragePath == null ? undefined : resolve(fsStoragePath);
 
 let driveDisk: DriveDisk;
 
@@ -50,6 +48,18 @@ if (driveDiskEnv === undefined) {
 }
 
 export const DRIVE_DISK: DriveDisk = driveDisk;
+
+if (driveDisk === "fs" && fsStoragePath === "") {
+  throw new Error("FS_STORAGE_PATH must not be empty");
+}
+
+// Keep relative paths compatible with the former filesystem driver.
+export const FS_STORAGE_PATH =
+  fsStoragePath == null
+    ? undefined
+    : isAbsolute(fsStoragePath)
+      ? fsStoragePath
+      : resolve(dirname(import.meta.dirname), fsStoragePath);
 
 if (
   // oxlint-disable-next-line typescript/dot-notation
@@ -116,8 +126,21 @@ function canonicalPath(path: string): string {
   }
 }
 
+function containsPath(parent: string, child: string): boolean {
+  const path = relative(parent, child);
+  return (
+    path === "" ||
+    (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path))
+  );
+}
+
+export const CANONICAL_EMOJI_IMPORT_FS_PATH =
+  EMOJI_IMPORT_FS_PATH == null
+    ? undefined
+    : canonicalPath(EMOJI_IMPORT_FS_PATH);
+
 if (EMOJI_IMPORT_FS_PATH != null) {
-  const emojiImportPath = canonicalPath(EMOJI_IMPORT_FS_PATH);
+  const emojiImportPath = CANONICAL_EMOJI_IMPORT_FS_PATH!;
   const publicRoots = [
     {
       path: resolve(import.meta.dirname, "public"),
@@ -129,13 +152,9 @@ if (EMOJI_IMPORT_FS_PATH != null) {
   ];
   for (const root of publicRoots) {
     const publicPath = canonicalPath(root.path);
-    const relativePath = relative(publicPath, emojiImportPath);
     if (
-      emojiImportPath === publicPath ||
-      (relativePath !== "" &&
-        relativePath !== ".." &&
-        !relativePath.startsWith(`..${sep}`) &&
-        !isAbsolute(relativePath))
+      containsPath(publicPath, emojiImportPath) ||
+      containsPath(emojiImportPath, publicPath)
     ) {
       throw new Error(
         `EMOJI_IMPORT_FS_PATH must be outside ${root.name} to keep emoji import archives private.`,
