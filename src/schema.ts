@@ -511,6 +511,60 @@ export const mcpOAuthClients = pgTable("mcp_oauth_clients", {
   redirectUris: text("redirect_uris").array().notNull(),
 });
 
+export const mcpOAuthConnections = pgTable(
+  "mcp_oauth_connections",
+  {
+    id: uuid("id").$type<Uuid>().primaryKey(),
+    accountOwnerId: uuid("account_owner_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => accountOwners.id, { onDelete: "cascade" }),
+    clientId: text("client_id").notNull(),
+    clientName: text("client_name").notNull(),
+    resource: text("resource").notNull(),
+    scopes: mcpScopeEnum("scopes").array().notNull(),
+    approved: timestamp("approved", { withTimezone: true }).notNull(),
+    idleDays: integer("idle_days").notNull(),
+    expires: timestamp("expires", { withTimezone: true }).notNull(),
+    absoluteExpires: timestamp("absolute_expires", {
+      withTimezone: true,
+    }).notNull(),
+  },
+  (table) => [
+    index().on(table.accountOwnerId),
+    index().on(table.expires),
+    check("mcp_oauth_connection_idle_days", sql`${table.idleDays} > 0`),
+    check(
+      "mcp_oauth_connection_deadlines",
+      sql`${table.approved} < ${table.expires} AND ${table.expires} <= ${table.absoluteExpires}`,
+    ),
+  ],
+);
+
+export const mcpOAuthRefreshTokens = pgTable(
+  "mcp_oauth_refresh_tokens",
+  {
+    hash: text("hash").primaryKey(),
+    connectionId: uuid("connection_id")
+      .$type<Uuid>()
+      .notNull()
+      .references(() => mcpOAuthConnections.id, { onDelete: "cascade" }),
+    consumed: timestamp("consumed", { withTimezone: true }),
+  },
+  (table) => [
+    index().on(table.connectionId),
+    uniqueIndex("mcp_oauth_refresh_tokens_current_idx")
+      .on(table.connectionId)
+      .where(sql`${table.consumed} IS NULL`),
+  ],
+);
+
+export interface McpOAuthConnectionPolicy {
+  clientName: string;
+  idleDays: number;
+  maximumDays: number;
+}
+
 export const mcpOAuthGrants = pgTable(
   "mcp_oauth_grants",
   {
@@ -519,6 +573,9 @@ export const mcpOAuthGrants = pgTable(
     redirectUri: text("redirect_uri").notNull(),
     resource: text("resource").notNull(),
     challenge: text("challenge").notNull(),
+    connectionPolicy:
+      jsonb("connection_policy").$type<McpOAuthConnectionPolicy>(),
+    approved: timestamp("approved", { withTimezone: true }),
     accountOwnerId: uuid("account_owner_id")
       .$type<Uuid>()
       .notNull()
@@ -533,6 +590,9 @@ export const mcpOAuthTokens = pgTable(
   "mcp_oauth_tokens",
   {
     hash: text("hash").primaryKey(),
+    connectionId: uuid("connection_id")
+      .$type<Uuid>()
+      .references(() => mcpOAuthConnections.id, { onDelete: "cascade" }),
     clientId: text("client_id").notNull(),
     resource: text("resource").notNull(),
     accountOwnerId: uuid("account_owner_id")
@@ -542,7 +602,11 @@ export const mcpOAuthTokens = pgTable(
     scopes: mcpScopeEnum("scopes").array().notNull(),
     expires: timestamp("expires", { withTimezone: true }).notNull(),
   },
-  (table) => [index().on(table.accountOwnerId), index().on(table.expires)],
+  (table) => [
+    index().on(table.accountOwnerId),
+    index().on(table.expires),
+    index().on(table.connectionId),
+  ],
 );
 
 // MCP-only observations do not change Mastodon's API or the stored post.
