@@ -25,6 +25,7 @@ describe("MCP transport", () => {
         "mcp:timelines",
         "mcp:followers",
         "mcp:direct",
+        "mcp:direct-thread",
       ],
     });
     expect(authenticate).not.toHaveBeenCalled();

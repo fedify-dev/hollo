@@ -4,8 +4,10 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { cleanDatabase } from "../../tests/helpers";
 import { createAccount } from "../../tests/helpers/oauth";
 import { getLoginCookie } from "../../tests/helpers/web";
+import { db } from "../db";
 import { mountMcp } from "../mcp";
 import { authenticateManualMcpToken } from "../mcp-credentials";
+import { mcpManualTokens } from "../schema";
 import page from "./mcp-settings";
 
 const app = new Hono().route("/settings/mcp", page);
@@ -24,6 +26,62 @@ describe("MCP settings", () => {
       body: new URLSearchParams(),
     });
     expect(responsePost.status).toBe(302);
+  });
+
+  it("retains validated form fields when a thread prerequisite is missing", async () => {
+    await createAccount();
+    const owner = await createAccount({ username: "second" });
+    const headers = {
+      Cookie: await getLoginCookie(),
+      "Sec-Fetch-Site": "same-origin",
+    };
+    const submit = (scopes: string[], lifetimeDays = "17") => {
+      const body = new URLSearchParams({
+        account: owner.id.toUpperCase(),
+        name: "Threads",
+        lifetimeDays,
+      });
+      for (const scope of scopes) body.append("scopes", scope);
+      return app.request("/settings/mcp/tokens", {
+        method: "POST",
+        headers,
+        body,
+      });
+    };
+    for (const scopes of [[], ["mcp:read"], ["mcp:bookmarks", "mcp:direct"]]) {
+      const result = await submit([...scopes, "mcp:direct-thread"]);
+      expect(result.status).toBe(400);
+      const markup = await result.text();
+      expect(markup).toContain(`value="${owner.id}" selected`);
+      expect(markup).toContain('value="Threads"');
+      expect(markup).toContain('value="17"');
+      expect(markup).toContain('id="mcp-direct-thread-help" role="alert"');
+      const scopeInputs = (markup.match(/<input\b[^>]*>/g) ?? []).filter(
+        (tag) => tag.includes('name="scopes"'),
+      );
+      const checked = scopeInputs
+        .filter((tag) => /\schecked(?:[=\s/>])/.test(tag))
+        .map((tag) => tag.match(/\bvalue="([^"]+)"/)?.[1]);
+      expect(checked.sort()).toEqual([...scopes, "mcp:direct-thread"].sort());
+      const input = scopeInputs.find((tag) =>
+        tag.includes('value="mcp:direct-thread"'),
+      );
+      expect(input).toContain('aria-describedby="mcp-direct-thread-help"');
+    }
+    const invalid = await submit(["mcp:direct-thread"], "0");
+    expect(invalid.status).toBe(400);
+    expect(await invalid.text()).toContain("Token not issued");
+    expect(await db.select().from(mcpManualTokens)).toEqual([]);
+
+    const valid = await submit(["mcp:read", "mcp:direct", "mcp:direct-thread"]);
+    expect(valid.status).toBe(200);
+    expect(await db.select().from(mcpManualTokens)).toMatchObject([
+      {
+        accountOwnerId: owner.id,
+        name: "Threads",
+        scopes: ["mcp:read", "mcp:direct", "mcp:direct-thread"],
+      },
+    ]);
   });
 
   it("protects issuance, displays the secret once, and revokes the token", async () => {

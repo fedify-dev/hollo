@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { csrf } from "hono/csrf";
 import { z } from "zod";
 
@@ -12,22 +12,24 @@ import {
 import { db } from "../db";
 import { WEB_ORIGIN } from "../env";
 import { loginRequired } from "../login";
-import { mcpRedirectUri } from "../mcp-client-metadata";
+import { mcpClientName, mcpRedirectUri } from "../mcp-client-metadata";
 import {
   issueManualMcpToken,
   listManualMcpTokens,
-  manualMcpTokenInput,
+  manualMcpTokenFields,
   revokeManualMcpToken,
 } from "../mcp-credentials";
 import { mcpResourcePath } from "../mcp-paths";
 import {
   isMcpProtectedScope,
-  mcpProtectedScopes,
+  mcpScopeDependencyError,
+  mcpSupportedScopes,
   mcpProtectedScopeWarning,
   mcpScopeLabels,
 } from "../mcp-permissions";
-import { mcpOAuthClients, mcpScopeEnum } from "../schema";
+import { mcpOAuthClients } from "../schema";
 import { isUuid, uuid, uuidv7 } from "../uuid";
+import { mcpConnectionsPath } from "./mcp-connections";
 
 const path = "/settings/mcp";
 const formClass =
@@ -42,16 +44,16 @@ settings.use(async (c, next) => {
   await next();
 });
 
-const formSchema = manualMcpTokenInput.extend({
+const formSchema = manualMcpTokenFields.extend({
   account: uuid,
   lifetimeDays: z.coerce.number().int().min(1).max(365),
 });
 const clientFormSchema = z.object({
-  name: z.string().trim().min(1).max(128),
+  name: mcpClientName,
   redirectUri: z.string().trim().pipe(mcpRedirectUri),
 });
 
-settings.get("/", async (c) => {
+async function renderSettings(c: Context, retry?: z.output<typeof formSchema>) {
   const owners = await db.query.accountOwners.findMany({
     orderBy: { handle: "asc" },
   });
@@ -71,6 +73,9 @@ settings.get("/", async (c) => {
     <DashboardLayout title="Hollo: MCP" selectedMenu="mcp">
       <div class="space-y-6">
         <h1 class="text-2xl font-semibold">MCP</h1>
+        <a class="underline" href={mcpConnectionsPath}>
+          Manage OAuth connections
+        </a>
         <div class="space-y-2">
           <TextField
             id="mcp-url"
@@ -102,7 +107,9 @@ settings.get("/", async (c) => {
               required
             >
               {owners.map((owner) => (
-                <option value={owner.id}>{owner.handle}</option>
+                <option value={owner.id} selected={owner.id === retry?.account}>
+                  {owner.handle}
+                </option>
               ))}
             </SelectField>
             <TextField
@@ -111,6 +118,7 @@ settings.get("/", async (c) => {
               label="Name"
               labelExtra="required"
               maxlength={128}
+              value={retry?.name}
               required
             />
             <TextField
@@ -121,12 +129,12 @@ settings.get("/", async (c) => {
               type="number"
               min={1}
               max={365}
-              value={30}
+              value={retry?.lifetimeDays ?? 30}
               required
             />
             <fieldset class="space-y-2">
               <legend>Permissions (select at least one)</legend>
-              {mcpScopeEnum.enumValues
+              {mcpSupportedScopes
                 .filter((scope) => !isMcpProtectedScope(scope))
                 .map((scope) => (
                   <CheckboxField
@@ -134,6 +142,7 @@ settings.get("/", async (c) => {
                     name="scopes"
                     value={scope}
                     label={mcpScopeLabels[scope]}
+                    checked={retry?.scopes.includes(scope)}
                   />
                 ))}
             </fieldset>
@@ -144,12 +153,30 @@ settings.get("/", async (c) => {
                 Select at least one search, bookmarks, or timelines permission.
                 Direct Messages also requires the search and lookup permission.
               </p>
-              {mcpProtectedScopes.map((scope) => (
+              {mcpSupportedScopes.includes("mcp:direct-thread") && (
+                <p
+                  id="mcp-direct-thread-help"
+                  role={retry ? "alert" : undefined}
+                  class={
+                    retry ? "text-xs text-red-600 dark:text-red-400" : undefined
+                  }
+                >
+                  To read direct message threads, also select the search and
+                  lookup permission and the direct message permission.
+                </p>
+              )}
+              {mcpSupportedScopes.filter(isMcpProtectedScope).map((scope) => (
                 <CheckboxField
                   id={`scope-${scope}`}
                   name="scopes"
                   value={scope}
                   label={mcpScopeLabels[scope]}
+                  checked={retry?.scopes.includes(scope)}
+                  aria-describedby={
+                    scope === "mcp:direct-thread"
+                      ? "mcp-direct-thread-help"
+                      : undefined
+                  }
                 />
               ))}
             </fieldset>
@@ -241,8 +268,11 @@ settings.get("/", async (c) => {
         </section>
       </div>
     </DashboardLayout>,
+    retry == null ? 200 : 400,
   );
-});
+}
+
+settings.get("/", (c) => renderSettings(c));
 
 settings.post("/clients", async (c) => {
   const result = clientFormSchema.safeParse(
@@ -279,7 +309,20 @@ settings.post("/tokens", async (c) => {
         where: { id: { eq: checked.data.account } },
       })
     : null;
-  if (!checked.success || owner == null) {
+  const error = checked.success
+    ? mcpScopeDependencyError(checked.data.scopes)
+    : undefined;
+  if (
+    checked.success &&
+    owner != null &&
+    error?.kind === "direct_thread_prerequisite"
+  ) {
+    return renderSettings(c, {
+      ...checked.data,
+      account: owner.id,
+    });
+  }
+  if (!checked.success || owner == null || error != null) {
     return c.html(
       <DashboardLayout title="Hollo: MCP" selectedMenu="mcp">
         <h1 class="text-2xl font-semibold">Token not issued</h1>

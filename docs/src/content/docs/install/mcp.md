@@ -48,11 +48,34 @@ The MCP OAuth issuer is `/oauth/mcp`, separate from Hollo's Mastodon-compatible
 OAuth issuer. It supports the authorization code flow with `S256` PKCE.
 Clients must request one or more supported scopes and no unknown scopes.
 They must supply the exact `/mcp`
-URL as `resource` in both the authorization and token requests. Hollo does not
-support Dynamic Client Registration. OAuth access tokens expire after one hour
-and there are no refresh tokens, so clients must authorize again. Clients can
-revoke their tokens through the OAuth issuer; the dashboard manages only manual
-tokens. Use a manual token if your client cannot meet these requirements.
+URL as `resource` in authorization, code exchange, and refresh requests.
+Hollo does not support Dynamic Client Registration.
+
+Hollo issues refresh tokens to preregistered clients and to clients whose
+metadata lists both `authorization_code` and `refresh_token`. A successful
+refresh returns a new refresh token. Store the replacement and use it for
+the next refresh. Reusing a consumed refresh token disconnects that OAuth
+connection, including after a duplicate request or a lost refresh response.
+When disconnecting through the revocation endpoint, send the token and
+client ID. The endpoint uses Hollo's configured MCP resource. It returns
+the same success response for unknown tokens and tokens that belong to
+another public client.
+
+Access tokens last one hour by default. The operator can set
+`MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS`. When authorizing a refreshable
+connection, choose how long it can go without a successful refresh and
+how long it can last from approval. The defaults are 30 and 90 days,
+subject to `MCP_OAUTH_MAX_CONNECTION_TTL_DAYS`. A successful refresh,
+including a refresh in the background, starts a new waiting period
+within the maximum. Existing access-token-only connections need to
+authorize again to receive refresh tokens.
+
+Open **MCP** in the dashboard and follow **Manage OAuth connections** to
+disconnect a refreshable connection and invalidate its access and refresh
+tokens. You can also visit `/settings/mcp/connections` directly while MCP
+is off. Access-only tokens remain valid until they expire or the client
+revokes them through the OAuth issuer. The OAuth endpoints are unavailable
+while MCP is off.
 
 [Client ID Metadata Document]: https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/
 
@@ -92,13 +115,14 @@ Disabling MCP does not remove accounts or posts already saved by the tools.
 Choose permissions
 ------------------
 
-| Dashboard permission                                      | OAuth scope     | Tools                                                                       |
-| --------------------------------------------------------- | --------------- | --------------------------------------------------------------------------- |
-| Search and look up public and unlisted posts and accounts | `mcp:read`      | `search`, `get_account`, `get_post`, `get_thread`, `list_account_posts`     |
-| Read bookmarks                                            | `mcp:bookmarks` | `list_bookmarks` for the approved account                                   |
-| Read home and list timelines                              | `mcp:timelines` | `get_timeline` for the approved account's home timeline or one of its lists |
-| Also read followers-only posts you can see                | `mcp:followers` | Extends the post visibility of tools the account already granted            |
-| Also read direct messages explicitly opened by URL        | `mcp:direct`    | Extends only `get_post` and `get_thread`                                    |
+| Dashboard permission                                                    | OAuth scope         | Tools                                                                       |
+| ----------------------------------------------------------------------- | ------------------- | --------------------------------------------------------------------------- |
+| Search and look up public and unlisted posts and accounts               | `mcp:read`          | `search`, `get_account`, `get_post`, `get_thread`, `list_account_posts`     |
+| Read bookmarks                                                          | `mcp:bookmarks`     | `list_bookmarks` for the approved account                                   |
+| Read home and list timelines                                            | `mcp:timelines`     | `get_timeline` for the approved account's home timeline or one of its lists |
+| Also read followers-only posts you can see                              | `mcp:followers`     | Extends the post visibility of tools the account already granted            |
+| Also read direct messages explicitly opened by URL                      | `mcp:direct`        | Extends only `get_post` and `get_thread`                                    |
+| Also read stored replies and earlier messages in direct message threads | `mcp:direct-thread` | Extends `get_thread` for threads opened from a direct message               |
 
 Each dashboard permission corresponds to the OAuth scope in the same row.
 The permissions do not
@@ -106,15 +130,20 @@ imply one another. If a client receives `403 Forbidden` with
 `insufficient_scope`, grant the missing permission through OAuth or issue a
 replacement manual token. The challenge names only the scope needed by that
 tool. An OAuth token carries only requested and approved scopes, so request
-any other scopes the client still needs.
+any other scopes the client still needs. To enable direct message threads,
+request `mcp:read mcp:direct mcp:direct-thread` and approve the connection
+with both direct message options selected. If the client cannot request
+`mcp:direct-thread`, use a manual token with all three permissions in a client
+that accepts a bearer token.
 
 By default every post tool returns public and unlisted posts only. The
-followers-only and direct-message permissions are unchecked in both the OAuth
-consent form and the manual token form. Neither grants access to a tool on its
-own. A client receives non-public posts only if the approved account can see
-them, and only from Hollo's stored data. Direct messages are not included in
-searches, account post lists, bookmarks, or timelines. Granting either extra
-permission can expose other people's messages to the client.
+followers-only, direct message, and direct message thread permissions start
+unchecked. Each extends the access granted by a tool permission.
+`mcp:direct` requires `mcp:read`. `mcp:direct-thread` requires both
+`mcp:read` and `mcp:direct`. A client receives non-public posts only if the
+approved account can see them, and only from Hollo's stored data. Searches,
+account post lists, bookmarks, and timelines exclude direct messages. Granting
+any of these permissions can expose other people's messages to the client.
 
 `search` and `list_account_posts` read stored data. Post search matches the
 title and decoded text. A search page can have fewer matches than requested,
@@ -150,10 +179,14 @@ or unlisted version. This does not change Mastodon API reads.
 `get_thread` reads only stored posts unless `backfill: true` is requested.
 Backfill can fetch and store a bounded set of public and unlisted replies
 and ancestors. It also includes stored followers-only relatives when the
-client is authorized to read them. Direct messages appear only when explicitly
-requested by their own URL, not as ancestors or replies. An explicitly opened
-non-public thread stays local and reports
-`local_only` if backfill was requested.
+client is authorized to read them. With `mcp:direct`, the client can open a
+direct message by URL. With `mcp:direct-thread` as well, `get_thread` follows
+stored reply links from that message to its ancestors and replies. The
+approved account must be the author or a recipient of each direct message
+returned. Traversal stops along a path when the next post is inaccessible.
+When `get_thread` starts from a public, unlisted, or followers-only post,
+the results exclude direct messages. When it starts from a non-public post,
+it uses stored data and reports `local_only` if `backfill: true` was requested.
 `finished` means the bounded traversal completed, not that Hollo found every
 reply. A `partial` result lists reasons such as `limit` or `storage_failed`.
 An item with `stored: false` was collected but was not confirmed saved.

@@ -172,6 +172,10 @@ export function registerMcpTools(server: McpServer, access: ToolAccess) {
           postPermissions: {
             followers: access.initialAuth.scopes.includes("mcp:followers"),
             direct: access.initialAuth.scopes.includes("mcp:direct"),
+            directThread:
+              name === "get_thread" &&
+              access.initialAuth.scopes.includes("mcp:direct") &&
+              access.initialAuth.scopes.includes("mcp:direct-thread"),
           },
           local: access.local,
           signal,
@@ -187,7 +191,9 @@ export function registerMcpTools(server: McpServer, access: ToolAccess) {
               (!context.postPermissions?.followers ||
                 current.scopes.includes("mcp:followers")) &&
               (!context.postPermissions?.direct ||
-                current.scopes.includes("mcp:direct"))
+                current.scopes.includes("mcp:direct")) &&
+              (!context.postPermissions?.directThread ||
+                current.scopes.includes("mcp:direct-thread"))
             );
           },
         };
@@ -261,7 +267,7 @@ export function registerMcpTools(server: McpServer, access: ToolAccess) {
   );
   register(
     "get_thread",
-    "Read a thread within the granted permissions. Backfill only retrieves public or unlisted posts.",
+    "Read a thread within the granted permissions. Direct message thread access includes stored replies and ancestors when opening a direct message. Backfill only retrieves public or unlisted posts.",
     "mcp:read",
     z.strictObject({ url, backfill: z.boolean().optional() }),
     threadOutput,

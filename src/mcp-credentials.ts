@@ -5,8 +5,8 @@ import { z } from "zod";
 
 import { db, type DatabaseLike } from "./db";
 import { getMcpBearerCredential } from "./mcp-bearer";
-import { mcpScopeDependencyError } from "./mcp-permissions";
-import { mcpManualTokens, mcpScopeEnum } from "./schema";
+import { mcpScopeDependencyError, mcpSupportedScopes } from "./mcp-permissions";
+import { mcpManualTokens } from "./schema";
 import { type Uuid, uuidv7 } from "./uuid";
 
 const prefix = "hollo_mcp_";
@@ -15,20 +15,29 @@ const tokenHash = (secret: string) =>
   createHash("sha256").update(secret).digest("hex");
 
 const scopesSchema = z
-  .array(z.enum(mcpScopeEnum.enumValues))
+  .array(z.enum(mcpSupportedScopes))
   .min(1)
-  .max(mcpScopeEnum.enumValues.length)
-  .transform((scopes) => [...new Set(scopes)])
-  .superRefine((scopes, ctx) => {
-    const message = mcpScopeDependencyError(scopes);
-    if (message != null) ctx.addIssue({ code: "custom", message });
-  });
+  .max(mcpSupportedScopes.length)
+  .transform((scopes) => [...new Set(scopes)]);
 
-export const manualMcpTokenInput = z.object({
+export const manualMcpTokenFields = z.object({
   name: z.string().trim().min(1).max(128),
   scopes: scopesSchema,
   lifetimeDays: z.number().int().min(1).max(365),
 });
+
+export const manualMcpTokenInput = manualMcpTokenFields.superRefine(
+  ({ scopes }, ctx) => {
+    const error = mcpScopeDependencyError(scopes);
+    if (error != null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["scopes"],
+        message: error.message,
+      });
+    }
+  },
+);
 
 export async function issueManualMcpToken(
   accountOwnerId: Uuid,

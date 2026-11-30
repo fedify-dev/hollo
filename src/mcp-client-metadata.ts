@@ -8,11 +8,24 @@ import { lookupMcpPublicAddress } from "./mcp-public-address";
 const maxDocumentBytes = 32 * 1024;
 const timeoutMs = 5000;
 
+export const mcpClientName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(128)
+  .refine((name) => name.isWellFormed() && !name.includes("\0"));
+
 export const mcpRedirectUri = z
   .string()
   .max(2048)
   .refine((value) => {
-    if (value.trim() !== value || !URL.canParse(value)) return false;
+    if (
+      !value.isWellFormed() ||
+      value.includes("\0") ||
+      value.trim() !== value ||
+      !URL.canParse(value)
+    )
+      return false;
     const url = new URL(value);
     return (
       !value.includes("#") &&
@@ -50,7 +63,7 @@ export function parseMcpClientMetadataUrl(value: string): URL | null {
 
 const clientSchema = z.object({
   client_id: z.string().max(2048),
-  client_name: z.string().trim().min(1).max(128),
+  client_name: mcpClientName,
   redirect_uris: z.array(mcpRedirectUri).min(1).max(16),
   token_endpoint_auth_method: z.string().optional(),
   token_endpoint_auth_methods_supported: z.array(z.string()).optional(),
@@ -58,11 +71,17 @@ const clientSchema = z.object({
   response_types: z.array(z.string()).optional(),
 });
 
+interface McpClientMetadata {
+  name: string;
+  redirectUris: string[];
+  supportsRefresh?: boolean;
+}
+
 export async function loadMcpClientMetadata(
   clientId: string,
   signal: AbortSignal,
   loadDocument = fetchMetadataDocument,
-) {
+): Promise<McpClientMetadata | null> {
   const url = parseMcpClientMetadataUrl(clientId);
   if (url == null) return null;
 
@@ -82,7 +101,13 @@ export async function loadMcpClientMetadata(
     ) {
       return null;
     }
-    return { name: value.client_name, redirectUris: value.redirect_uris };
+    return {
+      name: value.client_name,
+      redirectUris: value.redirect_uris,
+      ...(value.grant_types?.includes("refresh_token")
+        ? { supportsRefresh: true }
+        : {}),
+    };
   } catch {
     return null;
   }

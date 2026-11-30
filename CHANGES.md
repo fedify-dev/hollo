@@ -163,8 +163,17 @@ To be released.
     The tools can search public and unlisted posts and look up accounts and
     threads.  Separate permissions grant access to bookmarks and timelines.
     Optional permissions let clients read followers-only posts you can see
-    and open direct messages by URL.  The tools cannot post, follow, or take
-    other actions as you.  [[#707], [#708], [#711]]
+    and open direct messages by URL.  A separate permission lets clients read
+    stored replies and ancestors when opening a direct message thread.  The
+    tools cannot post, follow, or take
+    other actions as you.  [[#707], [#708], [#711], [#712]]
+
+    Set `MCP_OAUTH_ACCESS_TOKEN_TTL_SECONDS` to change the default
+    one-hour lifetime of new MCP OAuth access tokens.  Clients that support
+    refresh can stay connected across access-token expiry.  Choose the
+    renewal window and maximum connection lifetime when authorizing, and
+    disconnect individual OAuth connections from the dashboard.  The
+    operator can cap new connections with `MCP_OAUTH_MAX_CONNECTION_TTL_DAYS`.
 
  -  Added `from:me` to search posts from the account you're signed in to.
     To search for posts by accounts with the username `me`, use `from:@me`.
@@ -247,6 +256,7 @@ To be released.
 [#709]: https://github.com/fedify-dev/hollo/issues/709
 [#710]: https://github.com/fedify-dev/hollo/pull/710
 [#711]: https://github.com/fedify-dev/hollo/pull/711
+[#712]: https://github.com/fedify-dev/hollo/pull/712
 
 
 Version 0.9.26
