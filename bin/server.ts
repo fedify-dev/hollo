@@ -74,11 +74,13 @@ const lifecycle = createServerLifecycle([
       { backgroundJobs, replyScrapes, pollNotifications },
       { itemLeases },
       { WEB_ORIGIN },
+      { pruneMcpOAuthConnections },
     ] = await Promise.all([
       import("../src/federation"),
       import("../src/federation/federation"),
       import("../src/background/lease"),
       import("../src/env"),
+      import("../src/mcp-oauth-credentials"),
     ]);
     if (lifecycle.stopping) return;
 
@@ -96,6 +98,7 @@ const lifecycle = createServerLifecycle([
       }
     });
     backgroundJobs.setSignal(controller.signal);
+    backgroundJobs.addRecovery(pruneMcpOAuthConnections);
     replyScrapes.setSignal(controller.signal);
     pollNotifications.setSignal(controller.signal);
     queue = federation
