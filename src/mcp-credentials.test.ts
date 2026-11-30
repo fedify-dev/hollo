@@ -54,6 +54,20 @@ describe("Manual MCP credentials", () => {
     expect(parse(["mcp:read", "mcp:direct"]).success).toBe(true);
   });
 
+  it("rejects direct message thread issuance without both prerequisites", async () => {
+    const { id } = await createAccount();
+    await expect(
+      issueManualMcpToken(id, {
+        name: "Thread reader",
+        lifetimeDays: 1,
+        scopes: ["mcp:read", "mcp:direct-thread"],
+      }),
+    ).rejects.toThrow(
+      "mcp:direct-thread requires both mcp:read and mcp:direct.",
+    );
+    expect(await listManualMcpTokens(id)).toEqual([]);
+  });
+
   it("binds the token to its owner and exact scopes, without storing its secret", async () => {
     const { id: ownerId } = await createAccount();
     const { id, secret } = await issueManualMcpToken(ownerId, {

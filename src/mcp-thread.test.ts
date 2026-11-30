@@ -248,6 +248,47 @@ describe("MCP thread backfill", () => {
     expect(f.makeLoader).not.toHaveBeenCalled();
   });
 
+  it("returns the same stored DM replies with and without requested backfill", async () => {
+    const f = fixture();
+    const ctx = {
+      ...(await context()),
+      postPermissions: { direct: true, directThread: true },
+    };
+    const id = uuidv7();
+    const child = uuidv7();
+    await db.insert(posts).values([
+      {
+        id,
+        iri: root,
+        type: "Note",
+        accountId: ctx.owner,
+        visibility: "direct",
+        published: new Date(),
+      },
+      {
+        id: child,
+        iri: uri("posts/dm-child"),
+        type: "Note",
+        accountId: ctx.owner,
+        visibility: "direct",
+        published: new Date(),
+        replyTargetId: id,
+      },
+    ]);
+    const before = await f.getThread(ctx, root);
+    const backfill = await f.getThread(ctx, root, true);
+    expect(before).toMatchObject({
+      post: { id },
+      backfill: { status: "not_requested", reasons: [] },
+      replies: [{ id: child, reply_to: id }],
+    });
+    expect(backfill).toEqual({
+      ...before,
+      backfill: { status: "partial", reasons: ["local_only"] },
+    });
+    expect(f.makeLoader).not.toHaveBeenCalled();
+  });
+
   it("reports a collected-only public reply on storage failure", async () => {
     const f = fixture();
     const ctx = await context();
