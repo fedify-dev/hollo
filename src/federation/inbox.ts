@@ -719,7 +719,7 @@ export async function onPostDeleted(
   const actorId = del.actorId;
   const objectId = del.objectId;
   if (actorId == null || objectId == null) return;
-  await db.transaction(async (tx) => {
+  const deletedPost = await db.transaction(async (tx) => {
     const existingPost = await tx.query.posts.findFirst({
       where: eq(posts.iri, objectId.href),
       with: { account: true },
@@ -736,23 +736,38 @@ export async function onPostDeleted(
       );
       return;
     }
-    const deletedPosts = await tx
+    const [deleted] = await tx
       .delete(posts)
       .where(eq(posts.id, existingPost.id))
-      .returning();
-    if (deletedPosts.length > 0) {
-      const deletedPost = deletedPosts[0];
-      if (deletedPost.replyTargetId != null) {
-        await updatePostStats(tx, { id: deletedPost.replyTargetId });
-      }
-      if (deletedPost.sharingId != null) {
-        await updatePostStats(tx, { id: deletedPost.sharingId });
-      }
-      if (deletedPost.quoteTargetId != null) {
-        await updatePostStats(tx, { id: deletedPost.quoteTargetId });
-      }
-    }
+      .returning({
+        replyTargetId: posts.replyTargetId,
+        sharingId: posts.sharingId,
+        quoteTargetId: posts.quoteTargetId,
+      });
+    return deleted;
   });
+  if (deletedPost == null) return;
+
+  // Commit the deletion before refreshing derived counters.
+  const relatedIds = new Set([
+    deletedPost.replyTargetId,
+    deletedPost.sharingId,
+    deletedPost.quoteTargetId,
+  ]);
+  for (const id of relatedIds) {
+    if (id == null) continue;
+    try {
+      await updatePostStats(db, { id });
+    } catch (error) {
+      inboxLogger.error(
+        "Failed to refresh counters for post {postId}: {error}",
+        {
+          postId: id,
+          error,
+        },
+      );
+    }
+  }
 }
 
 export async function onPostShared(

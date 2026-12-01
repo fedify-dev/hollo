@@ -6,6 +6,9 @@ Version 0.8.19
 
 To be released.
 
+ -  Fixed federated post deletions being rolled back when recalculating
+    counts on related posts fails.  [[GHSA-j6pq-qhgg-5p4q]]
+
  -  Save incoming direct replies from the verified author and notify local
     mentions when the parent lookup returns HTTP 401, 403, 404, or 410. Keep
     the parent IRI for reply filters, and store named replies with a body
@@ -14,6 +17,7 @@ To be released.
     Upgrading an existing database requires the [reply target IRI cutover].
     [[#713], [#714]]
 
+[GHSA-j6pq-qhgg-5p4q]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-j6pq-qhgg-5p4q
 [reply target IRI cutover]: DEPLOYMENT.md#reply-target-iri-cutover
 [#713]: https://github.com/fedify-dev/hollo/issues/713
 [#714]: https://github.com/fedify-dev/hollo/pull/714
