@@ -65,6 +65,8 @@ import {
   updateAccountStats,
 } from "./account";
 import {
+  type ASPost,
+  getNonBlankPostContent,
   isPost,
   persistPollVote,
   persistPost,
@@ -492,20 +494,42 @@ export async function onUnblocked(
     );
 }
 
-export async function onPostCreated(
+export async function onCreated(
   ctx: InboxContext<void>,
   create: Create,
 ): Promise<void> {
   const object = await create.getObject();
-  if (!isPost(object)) return;
+  if (
+    object instanceof Note &&
+    object.replyTargetId != null &&
+    object.attributionId != null &&
+    object.name != null &&
+    getNonBlankPostContent(object) == null
+  ) {
+    await onVoted(ctx, object);
+  } else if (isPost(object)) {
+    await onPostCreated(ctx, create, object);
+  } else {
+    inboxLogger.debug("Unsupported object on Create: {object}", { object });
+  }
+}
+
+async function onPostCreated(
+  ctx: InboxContext<void>,
+  create: Create,
+  object: ASPost,
+): Promise<void> {
   // Avoid wrapping persistPost() in an explicit transaction.
   // It may fetch remote ActivityPub objects, preview cards, and media files.
-  const post = await persistPost(
-    db,
-    object,
-    ctx.origin,
-    getPersistOptions(ctx),
-  );
+  const post = await persistPost(db, object, ctx.origin, {
+    ...getPersistOptions(ctx),
+    documentLoader: ctx.documentLoader,
+    replyTargetFailure:
+      create.actorId != null &&
+      create.actorId.href === object.attributionId?.href
+        ? "direct-inbox"
+        : undefined,
+  });
   if (post?.replyTargetId != null) {
     await updatePostStats(db, { id: post.replyTargetId });
   }
@@ -663,7 +687,14 @@ export async function onPostUpdated(
   });
 
   // Persist the updated post
-  await persistPost(db, object, ctx.origin, getPersistOptions(ctx));
+  await persistPost(db, object, ctx.origin, {
+    ...getPersistOptions(ctx),
+    documentLoader: ctx.documentLoader,
+    replyTargetFailure:
+      existingPost != null && updateActorId.href === attributionId.href
+        ? "direct-inbox"
+        : undefined,
+  });
 
   // Create quoted_update notifications for users who quoted this post
   if (existingPost != null) {
@@ -1131,19 +1162,7 @@ export async function onEmojiReactionRemoved(
   }
 }
 
-export async function onVoted(
-  ctx: InboxContext<void>,
-  create: Create,
-): Promise<void> {
-  const object = await create.getObject();
-  if (
-    !(object instanceof Note) ||
-    object.replyTargetId == null ||
-    object.attributionId == null ||
-    object.name == null
-  ) {
-    return;
-  }
+async function onVoted(ctx: InboxContext<void>, object: Note): Promise<void> {
   const vote = await db.transaction((tx) =>
     persistPollVote(tx, object, ctx.origin, getPersistOptions(ctx)),
   );

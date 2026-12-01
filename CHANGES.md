@@ -6,6 +6,18 @@ Version 0.8.19
 
 To be released.
 
+ -  Save incoming direct replies from the verified author and notify local
+    mentions when the parent lookup returns HTTP 401, 403, 404, or 410. Keep
+    the parent IRI for reply filters, and store named replies with a body
+    even when their title matches a poll choice.
+    Keep cached timelines consistent when a reply target changes.
+    Upgrading an existing database requires the [reply target IRI cutover].
+    [[#713], [#714]]
+
+[reply target IRI cutover]: DEPLOYMENT.md#reply-target-iri-cutover
+[#713]: https://github.com/fedify-dev/hollo/issues/713
+[#714]: https://github.com/fedify-dev/hollo/pull/714
+
 
 Version 0.8.18
 --------------

@@ -45,6 +45,7 @@ function makePost(
     account,
     applicationId: null,
     replyTargetId: null,
+    inReplyToIri: null,
     sharingId: null,
     quoteTargetId: null,
     visibility: "public",

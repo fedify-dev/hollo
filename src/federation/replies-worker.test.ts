@@ -788,6 +788,7 @@ describe("remote replies scrape worker", () => {
               type: "Note",
               accountId: replyer.id,
               replyTargetId: postId,
+              inReplyToIri: postIri,
               visibility: "public",
               contentHtml: "<p>Reply</p>",
               content: "Reply",

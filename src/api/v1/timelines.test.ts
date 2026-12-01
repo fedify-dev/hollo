@@ -176,6 +176,44 @@ describe.sequential("/api/v1/timelines/home", () => {
     ]);
   });
 
+  it("keeps mentioned direct replies with no local parent", async () => {
+    const directId = uuidv7();
+    const publicId = uuidv7();
+    await db.insert(posts).values([
+      {
+        id: directId,
+        iri: `https://hollo.test/notes/${directId}`,
+        type: "Note",
+        accountId: approvedAuthor.id,
+        visibility: "direct",
+        inReplyToIri: "https://remote.test/notes/private",
+        published: new Date(),
+      },
+      {
+        id: publicId,
+        iri: `https://hollo.test/notes/${publicId}`,
+        type: "Note",
+        accountId: approvedAuthor.id,
+        visibility: "public",
+        inReplyToIri: "https://remote.test/notes/unavailable",
+        published: new Date(),
+      },
+    ]);
+    await db.insert(mentions).values({ accountId: owner.id, postId: directId });
+
+    const response = await app.request("/api/v1/timelines/home", {
+      headers: { authorization: bearerAuthorization(accessToken) },
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual([
+      expect.objectContaining({
+        id: directId,
+        in_reply_to_id: null,
+        visibility: "direct",
+      }),
+    ]);
+  });
+
   it("includes private posts from approved follows only", async () => {
     expect.assertions(4);
 

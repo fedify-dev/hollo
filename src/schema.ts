@@ -18,6 +18,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
@@ -430,9 +431,10 @@ export const posts = pgTable(
     applicationId: uuid("application_id")
       .$type<Uuid>()
       .references(() => applications.id, { onDelete: "set null" }),
-    replyTargetId: uuid("reply_target_id")
-      .$type<Uuid>()
-      .references((): AnyPgColumn => posts.id, { onDelete: "set null" }),
+    // The migration owns the composite FK because Drizzle cannot express
+    // SET NULL on just reply_target_id.
+    replyTargetId: uuid("reply_target_id").$type<Uuid>(),
+    inReplyToIri: text("in_reply_to_iri"),
     sharingId: uuid("sharing_id")
       .$type<Uuid>()
       .references((): AnyPgColumn => posts.id, { onDelete: "cascade" }),
@@ -466,6 +468,15 @@ export const posts = pgTable(
       .default(currentTimestamp),
   },
   (table) => [
+    uniqueIndex("posts_id_iri_idx").on(table.id, table.iri),
+    check(
+      "posts_reply_target_iri_check",
+      sql`${table.replyTargetId} IS NULL OR ${table.inReplyToIri} IS NOT NULL`,
+    ),
+    check(
+      "posts_share_reply_target_check",
+      sql`${table.sharingId} IS NULL OR (${table.replyTargetId} IS NULL AND ${table.inReplyToIri} IS NULL)`,
+    ),
     unique("posts_id_actor_id_unique").on(table.id, table.accountId),
     unique().on(table.pollId),
     unique().on(table.accountId, table.sharingId),

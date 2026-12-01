@@ -86,6 +86,90 @@ describe.sequential("/api/v1/accounts/verify_credentials", () => {
     expect(json.application.name).toBe(application.name);
   });
 
+  it("preserves the canonical reply parent IRI through rename and deletion", async () => {
+    const parentId = uuidv7();
+    const parentIri = `https://hollo.test/@hollo/${parentId}`;
+    await db.insert(posts).values({
+      id: parentId,
+      iri: parentIri,
+      type: "Note",
+      accountId: account.id,
+      visibility: "public",
+      published: new Date(),
+    });
+
+    const response = await app.request("/api/v1/statuses", {
+      method: "POST",
+      headers: {
+        authorization: bearerAuthorization(accessToken),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ status: "A reply", in_reply_to_id: parentId }),
+    });
+
+    expect(response.status).toBe(200);
+    const reply = await response.json();
+    expect(reply.in_reply_to_id).toBe(parentId);
+    expect(
+      await db.query.posts.findFirst({ where: eq(posts.id, reply.id) }),
+    ).toMatchObject({ replyTargetId: parentId, inReplyToIri: parentIri });
+
+    const invalidId = uuidv7();
+    const invalidPost = {
+      id: invalidId,
+      iri: `https://hollo.test/@hollo/${invalidId}`,
+      type: "Note" as const,
+      accountId: account.id,
+      visibility: "public" as const,
+    };
+    await expect(
+      db.insert(posts).values({
+        ...invalidPost,
+        replyTargetId: parentId,
+      }),
+    ).rejects.toMatchObject({
+      cause: { code: "23514", constraint_name: "posts_reply_target_iri_check" },
+    });
+    await expect(
+      db.insert(posts).values({
+        ...invalidPost,
+        sharingId: parentId,
+        inReplyToIri: parentIri,
+      }),
+    ).rejects.toMatchObject({
+      cause: {
+        code: "23514",
+        constraint_name: "posts_share_reply_target_check",
+      },
+    });
+    await expect(
+      db.insert(posts).values({
+        ...invalidPost,
+        replyTargetId: parentId,
+        inReplyToIri: `${parentIri}/mismatched`,
+      }),
+    ).rejects.toMatchObject({
+      cause: { code: "23503", constraint_name: "posts_reply_target_pair_fk" },
+    });
+
+    const renamedParentIri = `${parentIri}/renamed`;
+    await db
+      .update(posts)
+      .set({ iri: renamedParentIri })
+      .where(eq(posts.id, parentId));
+    expect(
+      await db.query.posts.findFirst({ where: eq(posts.id, reply.id) }),
+    ).toMatchObject({
+      replyTargetId: parentId,
+      inReplyToIri: renamedParentIri,
+    });
+
+    await db.delete(posts).where(eq(posts.id, parentId));
+    expect(
+      await db.query.posts.findFirst({ where: eq(posts.id, reply.id) }),
+    ).toMatchObject({ replyTargetId: null, inReplyToIri: renamedParentIri });
+  });
+
   it("Can update a status using JSON", async () => {
     const body = JSON.stringify({
       status: "Hello world",
@@ -666,6 +750,7 @@ describe.sequential("/api/v1/statuses visibility", () => {
         type: "Note",
         accountId: approvedAuthor.id,
         replyTargetId: ancestorPostId,
+        inReplyToIri: `https://hollo.test/@approved-author/${ancestorPostId}`,
         visibility: "public",
         content: "Public reply",
         contentHtml: "<p>Public reply</p>",

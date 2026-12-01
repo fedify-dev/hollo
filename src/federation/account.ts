@@ -31,6 +31,7 @@ import {
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import type { PostgresJsQueryResultHKT } from "drizzle-orm/postgres-js";
 
+import { isReply } from "../post-replies";
 import type { NewPinnedPost, Post } from "../schema";
 import * as schema from "../schema";
 import { type Uuid, uuidv7 } from "../uuid";
@@ -422,7 +423,7 @@ export async function persistAccountPosts(
           account,
           skipUpdate: true,
         });
-        if (post?.replyTargetId != null) i++;
+        if (post != null && isReply(post)) i++;
       } else if (activity instanceof Announce) {
         const item = await activity.getObject(options);
         if (!isPost(item)) continue;

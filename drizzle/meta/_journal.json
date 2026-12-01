@@ -603,6 +603,20 @@
       "when": 1777191395619,
       "tag": "0085_optimize_follower_visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1796054398727,
+      "tag": "0086_add_in_reply_to_iri",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1796055294920,
+      "tag": "0087_enforce_in_reply_to_iri",
+      "breakpoints": true
     }
   ]
 }

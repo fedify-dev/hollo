@@ -12,7 +12,6 @@ import {
   isActor,
   Like,
   Move,
-  Note,
   Reject,
   Remove,
   Undo,
@@ -40,7 +39,7 @@ import {
   onFollowed,
   onFollowRejected,
   onLiked,
-  onPostCreated,
+  onCreated,
   onPostDeleted,
   onPostPinned,
   onPostShared,
@@ -50,7 +49,6 @@ import {
   onUnblocked,
   onUnfollowed,
   onUnliked,
-  onVoted,
 } from "./inbox";
 import "./nodeinfo";
 import "./objects";
@@ -83,21 +81,7 @@ federation
   .on(Follow, onFollowed)
   .on(Accept, onFollowAccepted)
   .on(Reject, onFollowRejected)
-  .on(Create, async (ctx, create) => {
-    const object = await create.getObject();
-    if (
-      object instanceof Note &&
-      object.replyTargetId != null &&
-      object.attributionId != null &&
-      object.name != null
-    ) {
-      await onVoted(ctx, create);
-    } else if (isPost(object)) {
-      await onPostCreated(ctx, create);
-    } else {
-      inboxLogger.debug("Unsupported object on Create: {object}", { object });
-    }
-  })
+  .on(Create, onCreated)
   .on(Like, onLiked)
   .on(EmojiReact, onEmojiReactionAdded)
   .on(Announce, async (ctx, announce) => {

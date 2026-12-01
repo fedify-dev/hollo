@@ -24,6 +24,7 @@ import {
   Update,
   Video,
 } from "@fedify/vocab";
+import { FetchError } from "@fedify/vocab-runtime";
 import { getLogger } from "@logtape/logtape";
 import {
   and,
@@ -73,7 +74,7 @@ import {
 import { toDate, toTemporalInstant } from "./date";
 import { toEmoji } from "./emoji";
 import { enqueueRemoteReplyScrape } from "./replies";
-import { appendPostToTimelines } from "./timeline";
+import { appendPostToTimelines, refreshPostInTimelines } from "./timeline";
 
 const logger = getLogger(["hollo", "federation", "post"]);
 
@@ -96,6 +97,42 @@ export function isPost(object?: vocab.Object | Link | null): object is ASPost {
   );
 }
 
+export function getNonBlankPostContent(object: ASPost) {
+  return object.contents.find((content) => content.toString().trim() !== "");
+}
+
+async function getOptionalReplyTarget(
+  object: ASPost,
+  parentIri: string,
+  loader: vocab.DocumentLoader,
+  options: PersistAccountOptions,
+) {
+  let unavailable: FetchError | undefined;
+  try {
+    return await object.getReplyTarget({
+      ...options,
+      documentLoader: async (url, loaderOptions) => {
+        try {
+          return await loader(url, loaderOptions);
+        } catch (error) {
+          if (
+            url === parentIri &&
+            error instanceof FetchError &&
+            error.response != null &&
+            [401, 403, 404, 410].includes(error.response.status)
+          ) {
+            unavailable = error;
+          }
+          throw error;
+        }
+      },
+    });
+  } catch (error) {
+    if (unavailable != null && error === unavailable) return null;
+    throw error;
+  }
+}
+
 export async function persistPost(
   db: PgDatabase<
     PostgresJsQueryResultHKT,
@@ -108,6 +145,7 @@ export async function persistPost(
     account?: Account & { owner: AccountOwner | null };
     enqueueRemoteReplies?: boolean;
     replyTarget?: Post;
+    replyTargetFailure?: "direct-inbox" | "inbox-ancestor";
   } = {},
 ): Promise<
   | (Post & {
@@ -117,6 +155,7 @@ export async function persistPost(
   | null
 > {
   if (object.id == null) return null;
+  const iri = object.id.href;
   const existingPost = await db.query.posts.findFirst({
     with: { account: { with: { owner: true } }, mentions: true },
     where: eq(posts.iri, object.id.href),
@@ -125,6 +164,7 @@ export async function persistPost(
   if (existingPost != null && existingPost.account.owner != null) {
     return existingPost;
   }
+  const { replyTargetFailure, ...lookupOptions } = options;
   const actor = await object.getAttribution(options);
   logger.debug("Fetched actor: {actor}", { actor });
   if (!isActor(actor)) return null;
@@ -132,42 +172,51 @@ export async function persistPost(
     options?.account != null && options.account.iri === actor.id?.href
       ? options.account
       : await persistAccount(db, actor, baseUrl, {
-          ...options,
+          ...lookupOptions,
           skipUpdate: true,
         });
   logger.debug("Persisted account: {account}", { account });
   if (account == null) return null;
-  let replyTargetId: Uuid | null = null;
+  const to = new Set(object.toIds.map((url) => url.href));
+  const cc = new Set(object.ccIds.map((url) => url.href));
+  const visibility = to.has(vocab.PUBLIC_COLLECTION.href)
+    ? "public"
+    : cc.has(vocab.PUBLIC_COLLECTION.href)
+      ? "unlisted"
+      : account.followersUrl != null && to.has(account.followersUrl)
+        ? "private"
+        : "direct";
+  const tolerateMissingParent =
+    replyTargetFailure === "inbox-ancestor" ||
+    (replyTargetFailure === "direct-inbox" && visibility === "direct");
+  const declaredParentIri = object.replyTargetId?.href ?? null;
   let replyTargetObj: Post | null = null;
-  if (object.replyTargetId != null) {
-    if (
-      options.replyTarget != null &&
-      options.replyTarget.iri === object.replyTargetId?.href
-    ) {
-      replyTargetId = options.replyTarget.id;
+  if (declaredParentIri != null) {
+    if (options.replyTarget?.iri === declaredParentIri) {
+      replyTargetObj = options.replyTarget;
     } else {
-      const result = await db
-        .select({ id: posts.id })
-        .from(posts)
-        .where(eq(posts.iri, object.replyTargetId.href))
-        .limit(1);
-      if (result != null && result.length > 0) {
-        replyTargetId = result[0].id;
-        logger.debug("The reply target is already persisted: {replyTargetId}", {
-          replyTargetId,
-        });
-      } else {
-        logger.debug("Persisting the reply target...");
-        const replyTarget = await object.getReplyTarget(options);
+      replyTargetObj =
+        (await db.query.posts.findFirst({
+          where: eq(posts.iri, declaredParentIri),
+        })) ?? null;
+      if (replyTargetObj == null) {
+        const replyTarget =
+          tolerateMissingParent && options.documentLoader != null
+            ? await getOptionalReplyTarget(
+                object,
+                declaredParentIri,
+                options.documentLoader,
+                options,
+              )
+            : await object.getReplyTarget(options);
         if (isPost(replyTarget)) {
           replyTargetObj = await persistPost(db, replyTarget, baseUrl, {
             ...options,
+            replyTargetFailure: tolerateMissingParent
+              ? "inbox-ancestor"
+              : undefined,
             skipUpdate: true,
           });
-          logger.debug("Persisted the reply target: {replyTarget}", {
-            replyTarget: replyTargetObj,
-          });
-          replyTargetId = replyTargetObj?.id ?? null;
         }
       }
     }
@@ -220,6 +269,7 @@ export async function persistPost(
       if (isPost(quoteTarget)) {
         const quoteTargetObj = await persistPost(db, quoteTarget, baseUrl, {
           ...options,
+          replyTargetFailure: undefined,
           skipUpdate: true,
         });
         logger.debug("Persisted the quote target: {quoteTarget}", {
@@ -229,15 +279,12 @@ export async function persistPost(
       }
     }
   }
-  const to = new Set(object.toIds.map((url) => url.href));
-  const cc = new Set(object.ccIds.map((url) => url.href));
   const repliesIri = object.repliesId;
   const shares = await object.getShares(options);
   const likes = await object.getLikes(options);
+  const content = getNonBlankPostContent(object) ?? object.content;
   const previewLink =
-    object.content == null
-      ? null
-      : await extractPreviewLink(object.content.toString());
+    content == null ? null : await extractPreviewLink(content.toString());
   const previewCard =
     previewLink == null ? null : await fetchPreviewCard(previewLink);
   const published = toDate(object.published);
@@ -251,21 +298,14 @@ export async function persistPost(
           : "Note",
     accountId: account.id,
     applicationId: null,
-    replyTargetId,
     sharingId: null,
     quoteTargetId,
-    visibility: to.has(vocab.PUBLIC_COLLECTION.href)
-      ? "public"
-      : cc.has(vocab.PUBLIC_COLLECTION.href)
-        ? "unlisted"
-        : account.followersUrl != null && to.has(account.followersUrl)
-          ? "private"
-          : "direct",
+    visibility,
     summary: object.summary?.toString(),
-    contentHtml: object.content?.toString(),
+    contentHtml: content?.toString(),
     language:
-      object.content instanceof LanguageString
-        ? object.content.locale.toString()
+      content instanceof LanguageString
+        ? content.locale.toString()
         : object.summary instanceof LanguageString
           ? object.summary.locale.toString()
           : null,
@@ -279,22 +319,73 @@ export async function persistPost(
     published,
     updated,
   } as const;
-  await db
-    .insert(posts)
-    .values({
+  const writePost = async (writer: typeof db): Promise<Post | undefined> => {
+    const parentId = replyTargetObj?.id ?? null;
+    if (parentId != null) {
+      const [parent] = await writer
+        .select()
+        .from(posts)
+        .where(eq(posts.id, parentId))
+        .for("key share");
+      replyTargetObj = parent ?? null;
+    }
+    const postValues = {
       ...values,
-      repliesCount: existingPost?.repliesCount ?? 0,
-      id: uuidv7(+(published ?? updated)),
-      iri: object.id.href,
-    })
-    .onConflictDoUpdate({
-      target: [posts.iri],
-      set: values,
-      setWhere: eq(posts.iri, object.id.href),
-    });
-  let post = await db.query.posts.findFirst({
-    where: eq(posts.iri, object.id.href),
-  });
+      replyTargetId: tolerateMissingParent
+        ? (replyTargetObj?.id ?? null)
+        : parentId,
+      inReplyToIri: replyTargetObj?.iri ?? declaredParentIri,
+    };
+    const insertPost = () =>
+      writer
+        .insert(posts)
+        .values({
+          ...postValues,
+          repliesCount: existingPost?.repliesCount ?? 0,
+          id: uuidv7(+(published ?? updated)),
+          iri,
+        })
+        .onConflictDoNothing({ target: [posts.iri] })
+        .returning();
+    const [inserted] = await insertPost();
+    if (inserted != null) return inserted;
+
+    // Another delivery may have changed the link while remote lookups ran.
+    const [previous] = await writer
+      .select({ replyTargetId: posts.replyTargetId })
+      .from(posts)
+      .where(eq(posts.iri, iri))
+      .for("no key update");
+    if (previous == null) return (await insertPost())[0];
+    const [written] = await writer
+      .update(posts)
+      .set(postValues)
+      .where(eq(posts.iri, iri))
+      .returning();
+    if (previous.replyTargetId !== postValues.replyTargetId) {
+      const affected = [
+        previous.replyTargetId,
+        postValues.replyTargetId,
+      ].filter((id) => id != null);
+      const localParents = await writer
+        .select({ id: posts.id })
+        .from(posts)
+        .where(
+          and(
+            inArray(posts.id, affected),
+            inArray(
+              posts.accountId,
+              writer.select({ id: accountOwners.id }).from(accountOwners),
+            ),
+          ),
+        )
+        .orderBy(posts.id)
+        .for("no key update");
+      for (const parent of localParents) await updatePostStats(writer, parent);
+    }
+    return written;
+  };
+  let post = await db.transaction(writePost);
   if (post == null) return null;
   if (object instanceof Question) {
     const options: [string, number][] = [];
@@ -380,7 +471,7 @@ export async function persistPost(
         db,
         tag.href.href,
         baseUrl,
-        options,
+        lookupOptions,
       );
       if (account == null) continue;
       const result = await db
@@ -396,6 +487,11 @@ export async function persistPost(
       mentionRows.push(...result);
     }
   }
+  // The post and mentions are available for reconciliation even if an
+  // attachment lookup later fails.
+  await refreshPostInTimelines(db, post.id, {
+    allowMutedAuthor: existingPost != null,
+  });
   await db.delete(media).where(eq(media.postId, post.id));
   for await (const attachment of object.getAttachments(options)) {
     if (
@@ -469,12 +565,6 @@ export async function persistPost(
       repliesIri,
     });
   }
-  await appendPostToTimelines(db, {
-    ...post,
-    sharing: null,
-    mentions: mentionRows,
-    replyTarget: replyTargetObj,
-  });
   return { ...post, account, mentions: mentionRows };
 }
 
@@ -571,6 +661,7 @@ export async function persistSharingPost(
       accountId: account.id,
       applicationId: null,
       replyTargetId: null,
+      inReplyToIri: null,
       sharingId: originalPost.id,
       quoteTargetId: null,
       visibility: announce.toIds
@@ -648,6 +739,11 @@ export async function persistPollVote(
   if (post == null) return null;
   const poll = post.poll;
   if (poll == null) return null;
+  const optionTitle = object.name.toString();
+  const option = poll.options.find(
+    (candidate) => candidate.title === optionTitle,
+  );
+  if (option == null) return null;
   const voter = await persistAccountByIri(
     db,
     object.attributionId.href,
@@ -684,14 +780,12 @@ export async function persistPollVote(
         .where(eq(polls.id, poll.id));
     }
   }
-  const optionTitle = object.name.toString();
-  const optionIndex = poll.options.findIndex((o) => o.title === optionTitle);
   const votes = await db
     .insert(pollVotes)
     .values({
       accountId: voter.id,
       pollId: poll.id,
-      optionIndex,
+      optionIndex: option.index,
     })
     .returning();
   if (votes.length < 1) return null;

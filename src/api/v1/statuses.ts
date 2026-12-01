@@ -309,6 +309,14 @@ app.post("/", tokenRequired, scopeRequired(["write:statuses"]), async (c) => {
     }
   }
   await db.transaction(async (tx) => {
+    const [replyTarget] =
+      data.in_reply_to_id == null
+        ? []
+        : await tx
+            .select()
+            .from(posts)
+            .where(eq(posts.id, data.in_reply_to_id))
+            .for("key share");
     let poll: Poll | null = null;
     if (data.poll != null) {
       const expires = new Date(Date.now() + data.poll.expires_in * 1000);
@@ -340,6 +348,7 @@ app.post("/", tokenRequired, scopeRequired(["write:statuses"]), async (c) => {
         accountId: owner.id,
         applicationId: token.applicationId,
         replyTargetId: data.in_reply_to_id,
+        inReplyToIri: replyTarget?.iri ?? null,
         quoteTargetId,
         sharingId: null,
         visibility: effectiveVisibility,
@@ -393,12 +402,7 @@ app.post("/", tokenRequired, scopeRequired(["write:statuses"]), async (c) => {
       ...insertedRows[0],
       sharing: null,
       mentions: mentionObjects,
-      replyTarget:
-        insertedRows[0].replyTargetId == null
-          ? null
-          : ((await db.query.posts.findFirst({
-              where: eq(posts.id, insertedRows[0].replyTargetId),
-            })) ?? null),
+      replyTarget: replyTarget ?? null,
     });
   });
   const post = (await db.query.posts.findFirst({
@@ -915,6 +919,7 @@ app.post(
           accountId: owner.id,
           applicationId: token.applicationId,
           replyTargetId: null,
+          inReplyToIri: null,
           quoteTargetId: null,
           sharingId: originalPostId,
           visibility,
