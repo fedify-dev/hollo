@@ -310,17 +310,313 @@ describe("Local MCP read services", () => {
     expect(
       await direct.search(owner.id, { query: "MCP fixtures", type: "posts" }),
     ).toMatchObject({ posts: [] });
-    const publicRoot = await createPost(author.id, "public-root");
-    await createPost(owner.id, "direct-relative", {
-      visibility: "direct",
-      replyTargetId: publicRoot,
+    const thread = createMcpLocalReads(() => sql`TRUE`, false, {
+      direct: true,
+      directThread: true,
+      followers: true,
     });
-    expect(
-      await direct.getThread(owner.id, postUrl("public-root")),
-    ).toMatchObject({
+    for (const visibility of ["public", "private"] as const) {
+      const rootName = `${visibility}-root`;
+      const root = await createPost(author.id, rootName, { visibility });
+      await createPost(owner.id, `${visibility}-root-direct-relative`, {
+        visibility: "direct",
+        replyTargetId: root,
+      });
+      expect(await thread.getThread(owner.id, postUrl(rootName))).toMatchObject(
+        {
+          post: { id: root },
+          replies: [],
+          truncated: false,
+        },
+      );
+    }
+  });
+
+  it("reads the stored DM chain from either end only with thread permission", async () => {
+    const owner = await createAccount();
+    const remote = await createAccount({ username: "correspondent" });
+    const messages: Uuid[] = [];
+    for (let index = 0; index < 7; index++) {
+      const incoming = index % 2 === 0;
+      const id = await createPost(
+        incoming ? remote.id : owner.id,
+        `dm-${index}`,
+        {
+          visibility: "direct",
+          replyTargetId: messages.at(-1),
+        },
+      );
+      if (incoming)
+        await db.insert(mentions).values({ postId: id, accountId: owner.id });
+      messages.push(id);
+    }
+    const single = createMcpLocalReads(() => sql`TRUE`, false, {
+      direct: true,
+    });
+    const thread = createMcpLocalReads(() => sql`TRUE`, false, {
+      direct: true,
+      directThread: true,
+    });
+    const entries = messages.map((id, index) => ({
+      id,
+      reply_to: messages[index - 1] ?? null,
+    }));
+    expect(await thread.getThread(owner.id, postUrl("dm-0"))).toMatchObject({
+      ancestors: [],
+      post: entries[0],
+      replies: entries.slice(1),
+      truncated: false,
+    });
+    expect(await thread.getThread(owner.id, postUrl("dm-6"))).toMatchObject({
+      ancestors: entries.slice(0, -1),
+      post: entries[6],
       replies: [],
       truncated: false,
     });
+    expect(await thread.getThread(owner.id, postUrl("dm-3"))).toMatchObject({
+      ancestors: entries.slice(0, 3),
+      post: entries[3],
+      replies: entries.slice(4),
+      truncated: false,
+    });
+    expect(await single.getThread(owner.id, postUrl("dm-6"))).toMatchObject({
+      ancestors: [],
+      post: { id: messages[6], reply_to: null },
+      replies: [],
+      truncated: false,
+    });
+
+    await db.delete(mentions).where(eq(mentions.postId, messages[2]));
+    expect(await thread.getThread(owner.id, postUrl("dm-0"))).toMatchObject({
+      ancestors: [],
+      replies: [entries[1]],
+      truncated: false,
+    });
+    expect(await thread.getThread(owner.id, postUrl("dm-6"))).toMatchObject({
+      ancestors: [{ ...entries[3], reply_to: null }, ...entries.slice(4, 6)],
+      replies: [],
+      truncated: false,
+    });
+  });
+
+  it("reads the opened DM and its replies in a read-only stable snapshot", async () => {
+    const owner = await createAccount();
+    const root = await createPost(owner.id, "snapshot-root", {
+      visibility: "direct",
+    });
+    const reply = await createPost(owner.id, "snapshot-reply", {
+      visibility: "direct",
+      replyTargetId: root,
+    });
+    const reads = createMcpLocalReads(
+      () => sql`current_setting('transaction_isolation') = 'repeatable read'
+        and current_setting('transaction_read_only') = 'on'`,
+      false,
+      { direct: true, directThread: true },
+    );
+    expect(
+      await reads.getThread(owner.id, postUrl("snapshot-root")),
+    ).toMatchObject({
+      post: { id: root },
+      replies: [{ id: reply, reply_to: root }],
+      truncated: false,
+    });
+  });
+
+  it("checks every post in mixed visibility paths from a DM", async () => {
+    const owner = await createAccount();
+    const other = await createAccount({ username: "unrelated" });
+    const blocked = await createAccount({ username: "blocked" });
+    const muted = await createAccount({ username: "muted" });
+    await db.insert(blocks).values({
+      accountId: owner.id,
+      blockedAccountId: blocked.id,
+    });
+    await db.insert(mutes).values({
+      id: uuidv7(),
+      accountId: owner.id,
+      mutedAccountId: muted.id,
+    });
+    await db.insert(follows).values({
+      iri: "https://hollo.test/follows/dm",
+      followerId: owner.id,
+      followingId: other.id,
+      approved: new Date(),
+    });
+    const root = await createPost(owner.id, "thread-dm", {
+      visibility: "direct",
+    });
+    const privatePost = await createPost(other.id, "private-middle", {
+      visibility: "private",
+      replyTargetId: root,
+    });
+    const next = await createPost(owner.id, "next-dm", {
+      visibility: "direct",
+      replyTargetId: privatePost,
+    });
+    const publicPost = await createPost(other.id, "public-middle", {
+      replyTargetId: root,
+    });
+    const publicNext = await createPost(owner.id, "public-dm", {
+      visibility: "direct",
+      replyTargetId: publicPost,
+    });
+    const unlisted = await createPost(other.id, "unlisted-start", {
+      visibility: "unlisted",
+    });
+    await createPost(owner.id, "unlisted-dm", {
+      visibility: "direct",
+      replyTargetId: unlisted,
+    });
+    const hiddenEdges: [string, Uuid, Partial<NewPost>][] = [
+      ["unaddressed", other.id, {}],
+      ["blocked-dm", blocked.id, {}],
+      ["muted-dm", muted.id, {}],
+      ["suppressed", owner.id, {}],
+      ["future-dm", owner.id, { published: new Date(Date.now() + 600_000) }],
+      ["shared-dm", owner.id, { sharingId: publicPost }],
+    ];
+    for (const [name, account, values] of hiddenEdges) {
+      const parent = await createPost(account, name, {
+        visibility: "direct",
+        replyTargetId: root,
+        ...values,
+      });
+      if (account === blocked.id || account === muted.id) {
+        await db
+          .insert(mentions)
+          .values({ postId: parent, accountId: owner.id });
+      }
+      await createPost(owner.id, `behind-${name}`, {
+        visibility: "direct",
+        replyTargetId: parent,
+      });
+    }
+
+    const read = (followers: boolean) =>
+      createMcpLocalReads(
+        (iri) => sql`${iri} <> ${postUrl("suppressed")}`,
+        false,
+        { direct: true, directThread: true, followers },
+      );
+    const legacy = createMcpLocalReads(
+      (iri) => sql`${iri} <> ${postUrl("suppressed")}`,
+      false,
+      { direct: true },
+    );
+    expect(
+      await legacy.getThread(owner.id, postUrl("thread-dm")),
+    ).toMatchObject({
+      replies: [{ id: publicPost }],
+      truncated: false,
+    });
+    expect(
+      await read(true).getThread(owner.id, postUrl("thread-dm")),
+    ).toMatchObject({
+      replies: [
+        ...[privatePost, publicPost].sort().map((id) => ({ id })),
+        ...[next, publicNext].sort().map((id) => ({ id })),
+      ],
+      truncated: false,
+    });
+    expect(
+      await read(false).getThread(owner.id, postUrl("thread-dm")),
+    ).toMatchObject({
+      replies: [{ id: publicPost }, { id: publicNext }],
+    });
+    expect(
+      await read(true).getThread(owner.id, postUrl("next-dm")),
+    ).toMatchObject({
+      ancestors: [{ id: root }, { id: privatePost }],
+      post: { reply_to: privatePost },
+    });
+    expect(
+      await read(false).getThread(owner.id, postUrl("next-dm")),
+    ).toMatchObject({
+      ancestors: [],
+      post: { reply_to: null },
+    });
+    for (const name of ["private-middle", "public-middle", "unlisted-start"]) {
+      expect(await read(true).getThread(owner.id, postUrl(name))).toMatchObject(
+        {
+          ancestors: [],
+          replies: [],
+          post: { reply_to: null },
+        },
+      );
+    }
+
+    await db
+      .update(follows)
+      .set({ approved: null })
+      .where(eq(follows.iri, "https://hollo.test/follows/dm"));
+    expect(
+      await read(true).getThread(owner.id, postUrl("thread-dm")),
+    ).toMatchObject({
+      replies: [{ id: publicPost }, { id: publicNext }],
+      truncated: false,
+    });
+    expect(
+      await read(true).getThread(owner.id, postUrl("next-dm")),
+    ).toMatchObject({
+      ancestors: [],
+      post: { reply_to: null },
+    });
+  });
+
+  it("counts only readable DMs beyond both traversal limits", async () => {
+    const { id: owner } = await createAccount();
+    const { id: other } = await createAccount({ username: "other" });
+    const thread = createMcpLocalReads(() => sql`TRUE`, false, {
+      direct: true,
+      directThread: true,
+    });
+    const ancestor = await createPost(other, "first", { visibility: "direct" });
+    const visible: Uuid[] = [];
+    for (let index = 0; index < 32; index++) {
+      visible.push(
+        await createPost(owner, `ancestor-${index}`, {
+          visibility: "direct",
+          replyTargetId: visible.at(-1) ?? ancestor,
+        }),
+      );
+    }
+    const root = await createPost(owner, "dm-limit", {
+      visibility: "direct",
+      replyTargetId: visible.at(-1),
+    });
+    const firstReply = Date.now();
+    const replies = Array.from(
+      { length: 101 },
+      (_, index) =>
+        ({
+          id: uuidv7(firstReply + index),
+          accountId: index === 100 ? other : owner,
+          iri: postUrl(`limited-reply-${index}`),
+          type: "Note",
+          visibility: "direct",
+          published: new Date(),
+          replyTargetId: root,
+        }) satisfies NewPost,
+    );
+    await db.insert(posts).values(replies);
+    const check = async (truncated: boolean) => {
+      const result = await thread.getThread(owner, postUrl("dm-limit"));
+      expect(result?.ancestors.map(({ id }) => id)).toEqual(visible);
+      expect(result?.ancestors[0].reply_to).toBeNull();
+      expect(result?.replies.map(({ id }) => id)).toEqual(
+        replies.slice(0, 100).map(({ id }) => id),
+      );
+      expect(result?.truncated).toBe(truncated);
+    };
+    await check(false);
+    await db.insert(mentions).values({ accountId: owner, postId: ancestor });
+    await check(true);
+    await db.delete(mentions).where(eq(mentions.postId, ancestor));
+    await db
+      .insert(mentions)
+      .values({ accountId: owner, postId: replies[100].id });
+    await check(true);
   });
 
   it("bounds visible thread traversal and terminates when links form a cycle", async () => {

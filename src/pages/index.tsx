@@ -9,6 +9,7 @@ import federation from "./federation";
 import home from "./home";
 import login from "./login";
 import logout from "./logout";
+import mcpConnections, { mcpConnectionsPath } from "./mcp-connections";
 import mcpSettings from "./mcp-settings";
 import profile from "./profile";
 import setup from "./setup";
@@ -29,6 +30,7 @@ page.route("/emojis", emojis);
 page.route("/federation", federation);
 page.route("/thumbnail_cleanup", thumbnail_cleanup);
 page.route("/tags", tags);
+page.route(mcpConnectionsPath, mcpConnections);
 if (MCP_ENABLED) page.route("/settings/mcp", mcpSettings);
 
 export default page;

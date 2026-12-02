@@ -116,7 +116,10 @@ describe("MCP client metadata", () => {
     expect(load).toHaveBeenCalledWith(new URL(clientId), signal);
     for (const change of [
       { client_id: "https://other.example/metadata.json" },
+      { client_name: "Test\0client" },
+      { client_name: "Test\ud800client" },
       { redirect_uris: ["not a URL"] },
+      { redirect_uris: ["https://client.example/call\0back"] },
       { token_endpoint_auth_method: "client_secret_basic" },
       { token_endpoint_auth_method: "private_key_jwt" },
       {
@@ -152,6 +155,7 @@ describe("MCP client metadata", () => {
       }),
     );
     expect(await loadMcpClientMetadata(chatGptClientId, signal)).toEqual({
+      supportsRefresh: true,
       name: "ChatGPT",
       redirectUris: [redirectUri],
     });

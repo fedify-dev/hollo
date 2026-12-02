@@ -173,6 +173,7 @@ export interface CheckboxFieldProps {
   checked?: boolean;
   label: Child;
   hint?: Child;
+  "aria-describedby"?: string;
   value?: string;
 }
 
@@ -186,6 +187,7 @@ export function CheckboxField({
   checked,
   label,
   hint,
+  "aria-describedby": describedBy,
   value = "true",
 }: CheckboxFieldProps) {
   const inputId = id ?? `field-${name}`;
@@ -199,6 +201,7 @@ export function CheckboxField({
           value={value}
           checked={checked}
           aria-labelledby={`${inputId}-label`}
+          aria-describedby={describedBy}
           class="size-4 rounded border-neutral-300 text-brand-600 focus:ring-brand-200 focus:ring-offset-0 dark:border-neutral-700 dark:bg-neutral-950 dark:focus:ring-brand-900"
         />
       </div>

@@ -1,0 +1,1 @@
+ALTER TYPE "mcp_scope" ADD VALUE 'mcp:direct-thread';

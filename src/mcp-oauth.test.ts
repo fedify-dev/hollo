@@ -11,7 +11,8 @@ import { mountMcp } from "./mcp";
 import { createMcpOAuth } from "./mcp-oauth";
 import { authenticateMcpOAuthToken } from "./mcp-oauth-credentials";
 import mcpSettings from "./pages/mcp-settings";
-import { mcpOAuthClients } from "./schema";
+import { mcpOAuthClients, mcpOAuthGrants, posts } from "./schema";
+import { uuidv7 } from "./uuid";
 
 const origin = "https://hollo.test";
 const issuer = `${origin}/oauth/mcp`;
@@ -156,6 +157,7 @@ describe("MCP OAuth issuer", () => {
       const token = await requestToken(callback);
       expect(token.status).toBe(200);
       const body = await token.json();
+      expect(body).not.toHaveProperty("refresh_token");
       expect(body).toMatchObject({
         scope: host === "[::1]" ? "mcp:read mcp:direct" : "mcp:read",
       });
@@ -169,6 +171,164 @@ describe("MCP OAuth issuer", () => {
       ).toMatchObject({ extra: { accountOwnerId: secondAccount.id } });
     },
   );
+
+  it("issues an opt-in thread scope only after both direct message choices are approved", async () => {
+    await createAccount();
+    const owner = await createAccount({ username: "second" });
+    const clientId = uuidv7();
+    await db.insert(mcpOAuthClients).values({
+      id: clientId,
+      name: "Thread client",
+      redirectUris: [callback],
+    });
+    const scopes = ["mcp:read", "mcp:direct", "mcp:direct-thread"];
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: callback,
+      resource,
+      scope: scopes.join(" "),
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state: "thread-consent",
+    });
+    const headers = {
+      Cookie: await getLoginCookie(),
+      "Sec-Fetch-Site": "same-origin",
+    };
+    const consent = async (method: "GET" | "POST", selected: string[] = []) => {
+      const body = new URLSearchParams({
+        decision: "allow",
+        idle_days: "30",
+        maximum_days: "90",
+        account: owner.id,
+      });
+      for (const scope of selected) body.append("protected_scopes", scope);
+      return await app.request(`${issuer}/authorize?${query}`, {
+        method,
+        headers,
+        body: method === "POST" ? body : undefined,
+      });
+    };
+    const threadInput = (markup: string) =>
+      markup
+        .match(/<input\b[^>]*>/g)
+        ?.find((input) => input.includes('value="mcp:direct-thread"'));
+
+    query.set("scope", "mcp:read mcp:direct-thread");
+    for (const method of ["GET", "POST"] as const) {
+      const invalid = await consent(method);
+      expect(invalid.status).toBe(303);
+      expect(
+        new URL(invalid.headers.get("Location")!).searchParams.get("error"),
+      ).toBe("invalid_scope");
+    }
+    query.set("scope", "mcp:read mcp:direct");
+    expect(threadInput(await (await consent("GET")).text())).toBeUndefined();
+    query.set("scope", scopes.join(" "));
+    const initial = threadInput(await (await consent("GET")).text());
+    expect(initial).toContain('name="protected_scopes"');
+    expect(initial).not.toMatch(/\schecked(?:[=\s/>])/);
+    const rejected = await consent("POST", ["mcp:direct-thread"]);
+    expect(rejected.status).toBe(400);
+    expect(rejected.headers.get("Cache-Control")).toBe("no-store");
+    expectNoFraming(rejected);
+    const markup = await rejected.text();
+    expect(markup).toContain("also select the direct message permission.");
+    expect(markup).toContain("state=thread-consent");
+    expect(
+      markup
+        .match(/<input\b[^>]*>/g)
+        ?.find((input) => input.includes(`value="${owner.id}"`)),
+    ).toMatch(/\schecked(?:[=\s/>])/);
+    expect(threadInput(markup)).toMatch(/\schecked(?:[=\s/>])/);
+    expect(threadInput(markup)).toContain(
+      'aria-describedby="consent-direct-thread-help"',
+    );
+    expect(markup).toContain('id="consent-direct-thread-help" role="alert"');
+    expect(await db.select().from(mcpOAuthGrants)).toEqual([]);
+
+    const approve = async (selection: string[]) => {
+      const approved = await consent("POST", selection);
+      expect(approved.status).toBe(303);
+      const code = new URL(approved.headers.get("Location")!).searchParams.get(
+        "code",
+      )!;
+      const response = await app.request(`${issuer}/token`, {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          client_id: clientId,
+          redirect_uri: callback,
+          code,
+          resource,
+          code_verifier: verifier,
+        }),
+      });
+      expect(response.status).toBe(200);
+      return await response.json();
+    };
+    const directOnly = await approve(["mcp:direct"]);
+    expect(directOnly.scope).toBe("mcp:read mcp:direct");
+    const token = await approve(scopes.slice(1));
+    expect(token.scope).toBe(scopes.join(" "));
+
+    const root = uuidv7();
+    const child = uuidv7();
+    const rootUrl = `${origin}/posts/dm-root`;
+    await db.insert(posts).values([
+      {
+        id: root,
+        iri: rootUrl,
+        accountId: owner.id,
+        type: "Note",
+        visibility: "direct",
+        published: new Date(),
+      },
+      {
+        id: child,
+        iri: `${origin}/posts/dm-child`,
+        accountId: owner.id,
+        type: "Note",
+        visibility: "direct",
+        published: new Date(),
+        replyTargetId: root,
+      },
+    ]);
+    const thread = await app.request(resource, {
+      method: "POST",
+      headers: {
+        Accept: "application/json, text/event-stream",
+        Authorization: `Bearer ${token.access_token}`,
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2025-11-25",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "get_thread", arguments: { url: rootUrl } },
+      }),
+    });
+    expect(thread.status).toBe(200);
+    const body = await thread.text();
+    const payload = thread.headers
+      .get("Content-Type")
+      ?.startsWith("text/event-stream")
+      ? body
+          .split(/\r?\n/)
+          .find((line) => line.startsWith("data: "))
+          ?.slice(6)
+      : body;
+    expect(JSON.parse(payload ?? "")).toMatchObject({
+      result: {
+        structuredContent: {
+          post: { id: root },
+          replies: [{ id: child, reply_to: root }],
+        },
+      },
+    });
+  });
 
   it("publishes a dedicated issuer and authorizes a preregistered client", async () => {
     const account = await createAccount();
@@ -202,6 +362,14 @@ describe("MCP OAuth issuer", () => {
       authorization_endpoint: `${issuer}/authorize`,
       token_endpoint: `${issuer}/token`,
       code_challenge_methods_supported: ["S256"],
+      scopes_supported: [
+        "mcp:read",
+        "mcp:bookmarks",
+        "mcp:timelines",
+        "mcp:followers",
+        "mcp:direct",
+        "mcp:direct-thread",
+      ],
       token_endpoint_auth_methods_supported: ["none"],
       authorization_response_iss_parameter_supported: true,
     });
@@ -287,7 +455,12 @@ describe("MCP OAuth issuer", () => {
       app.request(authorize(query), {
         method: "POST",
         headers: requestHeaders,
-        body: new URLSearchParams({ decision: value, account: account.id }),
+        body: new URLSearchParams({
+          decision: value,
+          account: account.id,
+          idle_days: "30",
+          maximum_days: "90",
+        }),
       });
     expect((await decision("allow", { ...headers, Cookie: "" })).status).toBe(
       302,
@@ -328,9 +501,11 @@ describe("MCP OAuth issuer", () => {
     expect(
       (await tokenRequest({ client_secret: "not-supported" })).status,
     ).toBe(400);
-    const malformed = await tokenRequest({ redirect_uri: "not a URL" });
-    expect(malformed.status).toBe(400);
-    expect(await malformed.json()).toEqual({ error: "invalid_request" });
+    for (const redirectUri of ["not a URL", callback + "\0"]) {
+      const malformed = await tokenRequest({ redirect_uri: redirectUri });
+      expect(malformed.status).toBe(400);
+      expect(await malformed.json()).toEqual({ error: "invalid_request" });
+    }
     const mismatch = await tokenRequest({ code_verifier: "b".repeat(43) });
     expect(mismatch.status).toBe(400);
     expect(await mismatch.json()).toEqual({ error: "invalid_grant" });
@@ -429,5 +604,228 @@ describe("MCP OAuth issuer", () => {
     const revoked = await revoke();
     expect(revoked.status).toBe(200);
     expect((await connect()).status).toBe(401);
+  });
+});
+
+describe("refreshable MCP OAuth consent and exchange", () => {
+  beforeEach(cleanDatabase);
+
+  it("validates the selected periods, rotates within the consent, and revokes without a resource field", async () => {
+    const clientId = "https://client.test/metadata.json";
+    const owner = await createAccount();
+    let supportsRefresh = true;
+    const issuerApp = createMcpOAuth(origin, async () => ({
+      name: "Refresh client",
+      redirectUris: [callback],
+      supportsRefresh,
+    }));
+    const headers = {
+      Cookie: await getLoginCookie(),
+      "Sec-Fetch-Site": "same-origin",
+    };
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: callback,
+      resource,
+      scope: "mcp:read mcp:followers",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    });
+    const authorize = `/oauth/mcp/authorize?${query}`;
+    const get = await issuerApp.request(authorize, { headers });
+    expect(get.status).toBe(200);
+    const markup = await get.text();
+    expect(markup).toContain('name="idle_days"');
+    expect(markup).toContain('value="30"');
+    expect(markup).toContain('name="maximum_days"');
+    expect(markup).toContain('value="90"');
+    const submit = (
+      idle_days: string,
+      maximum_days: string,
+      decision = "allow",
+    ) =>
+      issuerApp.request(authorize, {
+        method: "POST",
+        headers,
+        body: new URLSearchParams({
+          decision,
+          account: owner.id,
+          idle_days,
+          maximum_days,
+          protected_scopes: "mcp:followers",
+        }),
+      });
+    const invalid = await submit("31", "30");
+    expect(invalid.status).toBe(400);
+    const errors = await invalid.text();
+    expect(errors).toContain('href="#mcp-idle-days"');
+    expect(errors).toContain('value="31"');
+    expect(errors).toContain('aria-invalid="true"');
+    expect(await db.select().from(mcpOAuthGrants)).toHaveLength(0);
+    expect((await submit("99", "1", "deny")).headers.get("Location")).toContain(
+      "access_denied",
+    );
+
+    const fractional = await submit("7", "1.5");
+    const fractionalHtml = await fractional.text();
+    expect(fractional.status).toBe(400);
+    expect(
+      fractionalHtml.match(/<input[^>]+name="maximum_days"[^>]*>/)?.[0],
+    ).toContain('value=""');
+    expect((await submit("7", "")).status).toBe(400);
+
+    supportsRefresh = false;
+    const changed = await submit("7", "30");
+    expect(changed.status).toBe(400);
+    const changedHtml = await changed.text();
+    expect(changedHtml).toContain(
+      "Token refresh is unavailable for this client.",
+    );
+    expect(changedHtml).not.toContain('name="maximum_days"');
+    expect(await db.select().from(mcpOAuthGrants)).toHaveLength(0);
+    supportsRefresh = true;
+
+    const approval = await submit("7.0", "3e1");
+    expect(approval.status).toBe(303);
+    const [grant] = await db.select().from(mcpOAuthGrants);
+    expect(grant.connectionPolicy).toMatchObject({
+      idleDays: 7,
+      maximumDays: 30,
+    });
+    const code = new URL(approval.headers.get("Location")!).searchParams.get(
+      "code",
+    )!;
+    const postToken = (params: Record<string, string>) =>
+      issuerApp.request("/oauth/mcp/token", {
+        method: "POST",
+        body: new URLSearchParams({ client_id: clientId, resource, ...params }),
+      });
+    const postRevocation = (token: string, revokingClientId = clientId) =>
+      issuerApp.request("/oauth/mcp/revoke", {
+        method: "POST",
+        body: new URLSearchParams({
+          client_id: revokingClientId,
+          token,
+          token_type_hint: "refresh_token",
+        }),
+      });
+    const unsupported = await postToken({ grant_type: "client_credentials" });
+    expect(unsupported.status).toBe(400);
+    expect(await unsupported.json()).toEqual({
+      error: "unsupported_grant_type",
+    });
+    const missingGrant = await postToken({});
+    expect(missingGrant.status).toBe(400);
+    expect(await missingGrant.json()).toEqual({ error: "invalid_request" });
+    const first = await postToken({
+      grant_type: "authorization_code",
+      code,
+      code_verifier: verifier,
+    });
+    expect(first.status).toBe(200);
+    expect(first.headers.get("Cache-Control")).toBe("no-store");
+    const pair = await first.json();
+    expect(pair).toMatchObject({
+      refresh_token: expect.any(String),
+      scope: "mcp:read mcp:followers",
+    });
+    const malformedId = clientId + "\0";
+    const invalidClientRefresh = await postToken({
+      grant_type: "refresh_token",
+      refresh_token: pair.refresh_token,
+      client_id: malformedId,
+    });
+    expect(invalidClientRefresh.status).toBe(400);
+    expect(await invalidClientRefresh.json()).toEqual({
+      error: "invalid_request",
+    });
+    const invalidClientRevocation = await postRevocation(
+      pair.refresh_token,
+      malformedId,
+    );
+    expect(invalidClientRevocation.status).toBe(400);
+    expect(await invalidClientRevocation.json()).toEqual({
+      error: "invalid_request",
+    });
+    const widerScope = await postToken({
+      grant_type: "refresh_token",
+      refresh_token: pair.refresh_token,
+      scope: "mcp:read mcp:direct",
+    });
+    expect(widerScope.status).toBe(400);
+    expect(await widerScope.json()).toEqual({ error: "invalid_scope" });
+    const refreshed = await postToken({
+      grant_type: "refresh_token",
+      refresh_token: pair.refresh_token,
+      scope: "mcp:read",
+    });
+    expect(refreshed.status).toBe(200);
+    const next = await refreshed.json();
+    expect(next.scope).toBe("mcp:read");
+    expect(next.refresh_token).not.toBe(pair.refresh_token);
+    const wrongAudience = await postToken({
+      grant_type: "refresh_token",
+      refresh_token: next.refresh_token,
+      resource: "https://other.test/mcp",
+    });
+    expect(await wrongAudience.json()).toEqual({ error: "invalid_target" });
+    const revoked = await postRevocation(next.refresh_token);
+    expect(revoked.status).toBe(200);
+    const after = await postToken({
+      grant_type: "refresh_token",
+      refresh_token: next.refresh_token,
+    });
+    expect(await after.json()).toEqual({ error: "invalid_grant" });
+  });
+
+  it("clamps both form defaults and rejects an approval above the operator cap", async () => {
+    const owner = await createAccount();
+    const clientId = "https://client.test/metadata.json";
+    const issuerApp = createMcpOAuth(
+      origin,
+      async () => ({
+        name: "Refresh client",
+        redirectUris: [callback],
+        supportsRefresh: true,
+      }),
+      7,
+    );
+    const headers = {
+      Cookie: await getLoginCookie(),
+      "Sec-Fetch-Site": "same-origin",
+    };
+    const query = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: callback,
+      resource,
+      scope: "mcp:read",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    });
+    const authorize = `/oauth/mcp/authorize?${query}`;
+    const markup = await (
+      await issuerApp.request(authorize, { headers })
+    ).text();
+    for (const name of ["idle_days", "maximum_days"]) {
+      const input = markup
+        .match(/<input[^>]+>/g)
+        ?.find((tag) => tag.includes(`name="${name}"`));
+      expect(input).toContain('value="7"');
+      expect(input).toContain('max="7"');
+    }
+    const refused = await issuerApp.request(authorize, {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({
+        decision: "allow",
+        account: owner.id,
+        idle_days: "7",
+        maximum_days: "8",
+      }),
+    });
+    expect(refused.status).toBe(400);
+    expect(await db.select().from(mcpOAuthGrants)).toHaveLength(0);
   });
 });
