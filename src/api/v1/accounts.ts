@@ -32,6 +32,7 @@ import {
   tokenRequired,
   withAccountOwner,
 } from "../../oauth/middleware";
+import { isTopLevelPost } from "../../post-replies";
 import {
   type Account,
   type AccountOwner,
@@ -674,7 +675,7 @@ app.get(
                 )
               : undefined,
             query.exclude_replies === "true"
-              ? isNull(posts.replyTargetId)
+              ? isTopLevelPost(posts)
               : undefined,
             query.only_media === "true"
               ? inArray(posts.id, db.select({ id: media.postId }).from(media))

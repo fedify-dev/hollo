@@ -17,6 +17,7 @@ import {
   sql,
 } from "drizzle-orm";
 
+import { isReplyPost } from "../post-replies";
 import { posts } from "../schema";
 import type {
   AfterOperator,
@@ -148,7 +149,7 @@ function buildHasFilter(operator: HasOperator, table: PostsTable): SQL {
 function buildIsFilter(operator: IsOperator, table: PostsTable): SQL {
   switch (operator.value) {
     case "reply":
-      return isNotNull(table.replyTargetId);
+      return isReplyPost(table);
     case "sensitive":
       return eq(table.sensitive, true);
   }

@@ -22,6 +22,7 @@ import { and, count, eq, inArray, isNotNull, sql } from "drizzle-orm";
 
 import type { DatabaseLike } from "../db";
 import { MEDIA_PROXY, type MediaProxyMode } from "../media-proxy";
+import { isReply } from "../post-replies";
 import { scheduleProxyCachePrefetchForMode } from "../proxy-cache";
 import type { NewPinnedPost, Post } from "../schema";
 import * as schema from "../schema";
@@ -469,7 +470,7 @@ export async function persistAccountPosts(
           account,
           skipUpdate: true,
         });
-        if (post?.replyTargetId != null) i++;
+        if (post != null && isReply(post)) i++;
       } else if (activity instanceof Announce) {
         const item = await activity.getObject(options);
         if (!isPost(item)) continue;

@@ -3,6 +3,7 @@ import { getLogger } from "@logtape/logtape";
 import { and, desc, eq, inArray } from "drizzle-orm";
 
 import type { DatabaseLike } from "../db";
+import { isReply } from "../post-replies";
 import type {
   Account,
   AccountOwner,
@@ -53,20 +54,34 @@ export function isPostVisibleToAccount(
   return false;
 }
 
+type TimelinePost = Post & {
+  sharing: (Post & { mentions: Mention[] }) | null;
+  mentions: Mention[];
+  replyTarget: Post | null;
+};
+
+type TimelineOwner = AccountOwner & {
+  account: Account & {
+    following: Follow[];
+    blocks: Block[];
+    blockedBy: Block[];
+    mutes: Mute[];
+  };
+};
+
+type TimelineList = List & {
+  accountOwner: TimelineOwner;
+  members: ListMember[];
+};
+
+interface TimelineVisibilityOptions {
+  allowMutedAuthor?: boolean;
+}
+
 export function shouldExcludePostFromTimeline(
-  post: Post & {
-    sharing: (Post & { mentions: Mention[] }) | null;
-    mentions: Mention[];
-    replyTarget: Post | null;
-  },
-  owner: AccountOwner & {
-    account: Account & {
-      following: Follow[];
-      blocks: Block[];
-      blockedBy: Block[];
-      mutes: Mute[];
-    };
-  },
+  post: TimelinePost,
+  owner: TimelineOwner,
+  { allowMutedAuthor = false }: TimelineVisibilityOptions = {},
 ): boolean {
   if (
     !isPostVisibleToAccount(post, owner.account) ||
@@ -93,7 +108,7 @@ export function shouldExcludePostFromTimeline(
       }
     }
     if (
-      mute.mutedAccountId === post.accountId ||
+      (!allowMutedAuthor && mute.mutedAccountId === post.accountId) ||
       mute.mutedAccountId === post.sharing?.accountId
     ) {
       return true;
@@ -103,22 +118,34 @@ export function shouldExcludePostFromTimeline(
 }
 
 export function shouldIncludePostInTimeline(
-  post: Post & {
-    sharing: (Post & { mentions: Mention[] }) | null;
-    mentions: Mention[];
-    replyTarget: Post | null;
-  },
-  owner: AccountOwner & {
-    account: Account & {
-      following: Follow[];
-      blocks: Block[];
-      blockedBy: Block[];
-      mutes: Mute[];
-    };
-  },
+  post: TimelinePost,
+  owner: TimelineOwner,
+  options?: TimelineVisibilityOptions,
+): boolean {
+  return (
+    post.accountId === owner.id ||
+    (!shouldExcludePostFromTimeline(post, owner, options) &&
+      matchesHomeTimeline(post, owner, options))
+  );
+}
+
+function matchesHomeTimeline(
+  post: TimelinePost,
+  owner: TimelineOwner,
+  {
+    checkParentModeration = true,
+    allowMutedAuthor = false,
+  }: TimelineVisibilityOptions & {
+    checkParentModeration?: boolean;
+  } = {},
 ): boolean {
   if (post.accountId === owner.id) return true;
-  if (shouldExcludePostFromTimeline(post, owner)) return false;
+  if (post.replyTargetId == null && isReply(post)) {
+    return (
+      post.visibility !== "private" &&
+      post.mentions.some((mention) => mention.accountId === owner.id)
+    );
+  }
   for (const mention of post.mentions) {
     if (mention.accountId === owner.id) return true;
   }
@@ -134,12 +161,17 @@ export function shouldIncludePostInTimeline(
         (owner.account.following.some(
           (f) => isApprovedFollow(f) && f.followingId === replyTarget.accountId,
         ) &&
-          !owner.account.blocks.some(
-            (b) => b.blockedAccountId === replyTarget.accountId,
-          ) &&
-          !owner.account.mutes.some(
-            (m) => m.mutedAccountId === replyTarget.accountId,
-          ))
+          (!checkParentModeration ||
+            (!owner.account.blocks.some(
+              (b) => b.blockedAccountId === replyTarget.accountId,
+            ) &&
+              !owner.account.mutes.some(
+                (m) =>
+                  m.mutedAccountId === replyTarget.accountId &&
+                  !(
+                    allowMutedAuthor && replyTarget.accountId === post.accountId
+                  ),
+              ))))
       );
     }
   }
@@ -158,25 +190,19 @@ export function shouldIncludePostInTimeline(
 }
 
 export function shouldIncludePostInList(
-  post: Post & {
-    sharing: (Post & { mentions: Mention[] }) | null;
-    mentions: Mention[];
-    replyTarget: Post | null;
-  },
-  list: List & {
-    accountOwner: AccountOwner & {
-      account: Account & {
-        following: Follow[];
-        blocks: Block[];
-        blockedBy: Block[];
-        mutes: Mute[];
-      };
-    };
-    members: ListMember[];
-  },
+  post: TimelinePost,
+  list: TimelineList,
+  options?: TimelineVisibilityOptions,
 ): boolean {
-  if (shouldExcludePostFromTimeline(post, list.accountOwner)) return false;
+  return (
+    !shouldExcludePostFromTimeline(post, list.accountOwner, options) &&
+    matchesListTimeline(post, list)
+  );
+}
+
+function matchesListTimeline(post: TimelinePost, list: TimelineList): boolean {
   if (!list.members.some((m) => m.accountId === post.accountId)) return false;
+  if (post.replyTargetId == null && isReply(post)) return false;
   if (post.replyTarget != null) {
     const originalAuthorId = post.replyTarget.accountId;
     if (list.repliesPolicy === "followed") {
@@ -194,11 +220,13 @@ export function shouldIncludePostInList(
 
 export async function appendPostToTimelines(
   db: DatabaseLike,
-  post: Post & {
-    sharing: (Post & { mentions: Mention[] }) | null;
-    mentions: Mention[];
-    replyTarget: Post | null;
-  },
+  post: TimelinePost,
+  {
+    reconcile = false,
+    ...visibilityOptions
+  }: TimelineVisibilityOptions & {
+    reconcile?: boolean;
+  } = {},
 ): Promise<void> {
   const owners = await db.query.accountOwners.findMany({
     with: {
@@ -229,8 +257,14 @@ export async function appendPostToTimelines(
       members: true,
     },
   });
+  // Decide whether the reply relationship changes membership independently
+  // of visibility and temporary moderation.
+  const topLevel =
+    reconcile && isReply(post)
+      ? { ...post, replyTarget: null, replyTargetId: null, inReplyToIri: null }
+      : null;
   for (const owner of owners) {
-    if (shouldIncludePostInTimeline(post, owner)) {
+    if (shouldIncludePostInTimeline(post, owner, visibilityOptions)) {
       await db
         .insert(schema.timelinePosts)
         .values({
@@ -238,10 +272,23 @@ export async function appendPostToTimelines(
           postId: post.id,
         })
         .onConflictDoNothing();
+    } else if (
+      topLevel != null &&
+      matchesHomeTimeline(topLevel, owner) &&
+      !matchesHomeTimeline(post, owner, { checkParentModeration: false })
+    ) {
+      await db
+        .delete(schema.timelinePosts)
+        .where(
+          and(
+            eq(schema.timelinePosts.accountId, owner.id),
+            eq(schema.timelinePosts.postId, post.id),
+          ),
+        );
     }
   }
   for (const list of lists) {
-    if (shouldIncludePostInList(post, list)) {
+    if (shouldIncludePostInList(post, list, visibilityOptions)) {
       await db
         .insert(schema.listPosts)
         .values({
@@ -249,9 +296,50 @@ export async function appendPostToTimelines(
           postId: post.id,
         })
         .onConflictDoNothing();
+    } else if (
+      topLevel != null &&
+      matchesListTimeline(topLevel, list) &&
+      !matchesListTimeline(post, list)
+    ) {
+      await db
+        .delete(schema.listPosts)
+        .where(
+          and(
+            eq(schema.listPosts.listId, list.id),
+            eq(schema.listPosts.postId, post.id),
+          ),
+        );
     }
   }
   logger.debug("Appended post {postId} to timelines.", { postId: post.id });
+}
+
+export async function refreshPostInTimelines(
+  db: Parameters<typeof appendPostToTimelines>[0],
+  postId: Uuid,
+  visibilityOptions?: TimelineVisibilityOptions,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .select({ id: schema.posts.id })
+      .from(schema.posts)
+      .where(eq(schema.posts.id, postId))
+      .for("no key update");
+    if (row == null) return;
+    const post = await tx.query.posts.findFirst({
+      where: { id: { eq: postId } },
+      with: {
+        mentions: true,
+        sharing: { with: { mentions: true } },
+        replyTarget: true,
+      },
+    });
+    if (post == null) return;
+    await appendPostToTimelines(tx, post, {
+      ...visibilityOptions,
+      reconcile: true,
+    });
+  });
 }
 
 export async function pruneOldPostsFromTimelines(db: DatabaseLike) {
@@ -353,10 +441,7 @@ export async function rebuildTimelines(
       });
     }
     posts = await db.query.posts.findMany({
-      where: {
-        RAW: (posts, { lt, sql }) =>
-          lastPostId == null ? sql`true` : lt(posts.id, lastPostId),
-      },
+      where: lastPostId == null ? undefined : { id: { lt: lastPostId } },
       with: {
         sharing: {
           with: { mentions: true },
@@ -364,7 +449,7 @@ export async function rebuildTimelines(
         mentions: true,
         replyTarget: true,
       },
-      orderBy: (posts, { desc }) => [desc(posts.id)],
+      orderBy: { id: "desc" },
       limit: window,
     });
     for (const post of posts) {

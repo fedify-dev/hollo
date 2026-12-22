@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { lookupObject, Note } from "@fedify/vocab";
+import { eq } from "drizzle-orm";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanDatabase } from "../../../tests/helpers";
 import {
@@ -11,13 +13,20 @@ import db from "../../db";
 import app from "../../index";
 import {
   accounts as accountsTable,
+  follows,
   instances,
   media,
+  mentions,
   type NewPost,
   polls,
   posts,
 } from "../../schema";
 import type { Uuid } from "../../uuid";
+
+vi.mock("@fedify/vocab", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@fedify/vocab")>()),
+  lookupObject: vi.fn().mockResolvedValue(null),
+}));
 
 // Helper to create test posts for search tests
 async function createTestPost(
@@ -108,6 +117,7 @@ describe.sequential("/api/v2/search", () => {
 
   beforeEach(async () => {
     await cleanDatabase();
+    vi.mocked(lookupObject).mockClear();
 
     account = await createAccount({ generateKeyPair: true });
     client = await createOAuthApplication({
@@ -117,6 +127,197 @@ describe.sequential("/api/v2/search", () => {
       "read:search",
       "write",
     ]);
+  });
+
+  describe("post visibility", () => {
+    it("uses the current viewer's author, follow, and recipient permissions", async () => {
+      const approvedAuthor = await createOtherAccount("approved");
+      const pendingAuthor = await createOtherAccount("pending");
+      const otherAuthor = await createOtherAccount("other");
+      await db.insert(follows).values(
+        [approvedAuthor, pendingAuthor].map((followingId) => ({
+          iri: `https://hollo.test/follows/${followingId}`,
+          followerId: account.id,
+          followingId,
+          approved: followingId === approvedAuthor ? new Date() : null,
+        })),
+      );
+
+      const publicPost = await createTestPost(otherAuthor);
+      const unlistedPost = await createTestPost(otherAuthor, {
+        visibility: "unlisted",
+      });
+      const ownPost = await createTestPost(account.id, {
+        visibility: "direct",
+      });
+      const followedPost = await createTestPost(approvedAuthor, {
+        visibility: "private",
+      });
+      const pendingPost = await createTestPost(pendingAuthor, {
+        visibility: "private",
+      });
+      await createTestPost(otherAuthor, { visibility: "private" });
+      await createTestPost(approvedAuthor, { visibility: "direct" });
+      await createTestPost(account.id, { sharingId: publicPost });
+      const privateMention = await createTestPost(otherAuthor, {
+        visibility: "private",
+      });
+      const directMention = await createTestPost(otherAuthor, {
+        visibility: "direct",
+      });
+      await db.insert(mentions).values(
+        [privateMention, directMention].map((postId) => ({
+          postId,
+          accountId: account.id,
+        })),
+      );
+
+      const search = async () => {
+        const response = await app.request(
+          "/api/v2/search?q=Test+post+content",
+          {
+            headers: { authorization: bearerAuthorization(accessToken) },
+          },
+        );
+        expect(response.status).toBe(200);
+        const json = await response.json();
+        return new Set(
+          json.statuses.map((status: { id: string }) => status.id),
+        );
+      };
+      const allowed = [
+        publicPost,
+        unlistedPost,
+        ownPost,
+        followedPost,
+        privateMention,
+        directMention,
+      ];
+      expect(await search()).toEqual(new Set(allowed));
+
+      await db
+        .update(follows)
+        .set({ approved: new Date() })
+        .where(eq(follows.followingId, pendingAuthor));
+      expect(await search()).toEqual(new Set([...allowed, pendingPost]));
+    });
+
+    it("applies visibility before paginating an author's results", async () => {
+      const author = await createOtherAccount("paged");
+      const visible = [
+        await createTestPost(author),
+        await createTestPost(author),
+      ];
+      await createTestPost(author, { visibility: "private" });
+      await createTestPost(author, { visibility: "direct" });
+      await createTestPost(account.id);
+
+      const response = await app.request(
+        `/api/v2/search?q=Test+post+content&type=statuses&account_id=${author}&offset=1&limit=2`,
+        { headers: { authorization: bearerAuthorization(accessToken) } },
+      );
+      expect(response.status).toBe(200);
+      const json = await response.json();
+      expect(json.statuses).toHaveLength(1);
+      expect(visible).toContain(json.statuses[0].id);
+    });
+
+    it.each(["accounts", "hashtags", "statuses"])(
+      "applies visibility to cached URLs for type=%s without requesting them again",
+      async (type) => {
+        const author = await createOtherAccount("cached");
+        const visible = await createTestPost(author);
+        const restricted = await createTestPost(author, {
+          visibility: "direct",
+        });
+        for (const [id, expected] of [
+          [visible, [visible]],
+          [restricted, []],
+        ] as const) {
+          const url = encodeURIComponent(`https://hollo.test/posts/${id}`);
+          const response = await app.request(
+            `/api/v2/search?q=${url}&type=${type}&resolve=true`,
+            { headers: { authorization: bearerAuthorization(accessToken) } },
+          );
+          expect(response.status).toBe(200);
+          const json = await response.json();
+          expect(
+            json.statuses.map((status: { id: string }) => status.id),
+          ).toEqual(expected);
+        }
+        expect(lookupObject).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["public", "direct"] as const)(
+      "checks the visibility of a resolved %s post returned from storage",
+      async (visibility) => {
+        // Using an existing local post exercises persistPost's row reuse.
+        const author = await createAccount({ username: "resolved-author" });
+        const id = await createTestPost(author.id, { visibility });
+        vi.mocked(lookupObject).mockResolvedValueOnce(
+          new Note({ id: new URL(`https://hollo.test/posts/${id}`) }),
+        );
+        const response = await app.request(
+          "/api/v2/search?q=https%3A%2F%2Fremote.test%2Fpost&type=statuses&resolve=true",
+          { headers: { authorization: bearerAuthorization(accessToken) } },
+        );
+        expect(response.status).toBe(200);
+        expect(lookupObject).toHaveBeenCalledTimes(1);
+        const json = await response.json();
+        expect(
+          json.statuses.map((status: { id: string }) => status.id),
+        ).toEqual(visibility === "public" ? [id] : []);
+      },
+    );
+
+    it("includes only viewable quotes in the final result page", async () => {
+      const author = await createOtherAccount("quoted");
+      const viewableQuote = await createTestPost(author, {
+        visibility: "unlisted",
+      });
+      const restrictedQuote = await createTestPost(author, {
+        visibility: "private",
+      });
+      const content = {
+        content: "quotefixture",
+        contentHtml: "<p>quotefixture</p>",
+      };
+      const visible = await createTestPost(account.id, {
+        ...content,
+        quoteTargetId: viewableQuote,
+      });
+      const restricted = await createTestPost(account.id, {
+        ...content,
+        quoteTargetId: restrictedQuote,
+      });
+      const response = await app.request(
+        "/api/v2/search?q=quotefixture&type=statuses",
+        {
+          headers: { authorization: bearerAuthorization(accessToken) },
+        },
+      );
+      expect(response.status).toBe(200);
+      const json = await response.json();
+      expect(json.statuses).toHaveLength(2);
+      expect(json.statuses).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: visible,
+            quote_id: viewableQuote,
+            quote: expect.objectContaining({
+              state: "accepted",
+              quoted_status: expect.objectContaining({ id: viewableQuote }),
+            }),
+          }),
+          expect.objectContaining({
+            id: restricted,
+            quote_id: null,
+            quote: null,
+          }),
+        ]),
+      );
+    });
   });
 
   describe("limit parameter", () => {
