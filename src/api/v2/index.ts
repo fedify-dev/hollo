@@ -37,6 +37,10 @@ import { type Account, accounts, posts } from "../../schema";
 import { buildSearchFilter, parseSearchQuery } from "../../search";
 import { uuid } from "../../uuid";
 import { postMedia } from "../v1/media";
+import {
+  buildPostVisibilityConditions,
+  getPostVisibilityScope,
+} from "../visibility";
 import instance from "./instance";
 import notificationsRoutes from "./notifications";
 
@@ -86,6 +90,17 @@ app.get(
     if (owner == null) return c.json({ error: "invalid_token" }, 401);
     const query = c.req.valid("query");
     const q = query.q.trim();
+    const visiblePost = buildPostVisibilityConditions(
+      await getPostVisibilityScope(owner.id),
+    );
+    const unsharedPost = isNull(posts.sharingId);
+    const searchablePost = and(visiblePost, unsharedPost);
+    const cachedPostMatch = and(
+      or(eq(posts.iri, q), eq(posts.url, q)),
+      unsharedPost,
+      lte(posts.published, sql`NOW() + INTERVAL '5 minutes'`),
+    );
+    const { quoteTarget, ...postRelations } = getPostRelations(owner.id);
     // Check if query is a URL (for post search optimization)
     const isUrlQuery = q.startsWith("http://") || q.startsWith("https://");
     // Check if query is a WebFinger handle (e.g., @user@domain or user@domain)
@@ -107,12 +122,8 @@ app.get(
     const statuses =
       query.offset < 1
         ? await db.query.posts.findMany({
-            where: and(
-              or(eq(posts.iri, q), eq(posts.url, q)),
-              isNull(posts.sharingId),
-              lte(posts.published, sql`NOW() + INTERVAL '5 minutes'`),
-            ),
-            with: getPostRelations(owner.id),
+            where: and(cachedPostMatch, visiblePost),
+            with: postRelations,
           })
         : [];
     const fedCtx = federation.createContext(c.req.raw, undefined);
@@ -128,7 +139,12 @@ app.get(
       isResolvableQuery &&
       query.offset < 1 &&
       users.length < 1 &&
-      statuses.length < 1
+      statuses.length < 1 &&
+      // A hidden cache match still suppresses remote resolution.
+      (await db.query.posts.findFirst({
+        columns: { id: true },
+        where: cachedPostMatch,
+      })) == null
     ) {
       try {
         resolved = await lookupObject(q, options);
@@ -176,7 +192,7 @@ app.get(
           ? buildSearchFilter(searchAst)
           : sql`TRUE`;
 
-        let filter = and(searchFilter, isNull(posts.sharingId))!;
+        let filter = and(searchFilter, searchablePost)!;
         if (query.account_id != null) {
           filter = and(filter, eq(posts.accountId, query.account_id))!;
         }
@@ -189,12 +205,15 @@ app.get(
           hits == null || hits.length < 1
             ? []
             : await db.query.posts.findMany({
-                where: inArray(
-                  posts.id,
-                  // oxlint-disable-next-line typescript/dot-notation
-                  hits.map((hit) => hit["id"]),
+                where: and(
+                  searchablePost,
+                  inArray(
+                    posts.id,
+                    // oxlint-disable-next-line typescript/dot-notation
+                    hits.map((hit) => hit["id"]),
+                  ),
                 ),
-                with: getPostRelations(owner.id),
+                with: postRelations,
                 orderBy: [
                   desc(eq(posts.iri, q)),
                   desc(eq(posts.url, q)),
@@ -220,21 +239,41 @@ app.get(
           if (!statuses.some((s) => s.id === resolvedPost.id)) {
             // Fetch with relations
             const fullPost = await db.query.posts.findFirst({
-              where: eq(posts.id, resolvedPost.id),
-              with: getPostRelations(owner.id),
+              where: and(eq(posts.id, resolvedPost.id), searchablePost),
+              with: postRelations,
             });
             if (fullPost != null) statuses.push(fullPost);
           }
         }
       }
     }
+    const resultStatuses = statuses.slice(0, query.limit);
+    const quoteIds = resultStatuses.flatMap((post) =>
+      post.quoteTargetId == null ? [] : [post.quoteTargetId],
+    );
+    const quotes =
+      quoteIds.length === 0
+        ? []
+        : await db.query.posts.findMany({
+            where: and(inArray(posts.id, quoteIds), visiblePost),
+            with: quoteTarget.with,
+          });
+    const quotesById = new Map(quotes.map((post) => [post.id, post]));
     return c.json({
       accounts: users
         .slice(0, query.limit)
         .map((u) => serializeAccount(u, c.req.url)),
-      statuses: statuses
-        .slice(0, query.limit)
-        .map((s) => serializePost(s, owner, c.req.url)),
+      statuses: resultStatuses.map((post) => {
+        const quote =
+          post.quoteTargetId == null
+            ? null
+            : (quotesById.get(post.quoteTargetId) ?? null);
+        return serializePost(
+          { ...post, quoteTargetId: quote?.id ?? null, quoteTarget: quote },
+          owner,
+          c.req.url,
+        );
+      }),
       hashtags: [],
     });
   },
