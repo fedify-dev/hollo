@@ -58,6 +58,7 @@ async function createPost(
   options: {
     quoteTargetId?: Uuid;
     replyTargetId?: Uuid;
+    inReplyToIri?: string;
   } = {},
 ): Promise<Schema.Post> {
   const postId = crypto.randomUUID() as Uuid;
@@ -74,6 +75,7 @@ async function createPost(
       content,
       quoteTargetId: options.quoteTargetId,
       replyTargetId: options.replyTargetId,
+      inReplyToIri: options.inReplyToIri,
       published: new Date(),
     })
     .returning();
@@ -100,6 +102,7 @@ describe("Reply mention notifications", () => {
     );
     const replyPost = await createPost(remoteAccount.id, "Reply", {
       replyTargetId: originalPost.id,
+      inReplyToIri: originalPost.iri,
     });
 
     const originalPostWithAccount = await db.query.posts.findFirst({
@@ -136,6 +139,7 @@ describe("Reply mention notifications", () => {
     );
     const replyPost = await createPost(remoteAccount.id, "Reply", {
       replyTargetId: originalPost.id,
+      inReplyToIri: originalPost.iri,
     });
 
     const originalPostWithAccount = await db.query.posts.findFirst({

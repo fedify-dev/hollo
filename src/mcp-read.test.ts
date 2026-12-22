@@ -33,6 +33,13 @@ async function createPost(
   other: Partial<NewPost> = {},
 ) {
   const id = uuidv7();
+  const parent =
+    other.replyTargetId == null
+      ? null
+      : await db.query.posts.findFirst({
+          columns: { iri: true },
+          where: { id: { eq: other.replyTargetId } },
+        });
   await db.insert(posts).values({
     id,
     accountId,
@@ -42,6 +49,7 @@ async function createPost(
     url: postUrl(name),
     published: new Date(),
     contentHtml: `<p>MCP fixtures: ${name}</p>`,
+    inReplyToIri: parent?.iri,
     ...other,
   });
   return id;
@@ -479,7 +487,7 @@ describe("Local MCP read services", () => {
     for (const [name, account, values] of hiddenEdges) {
       const parent = await createPost(account, name, {
         visibility: "direct",
-        replyTargetId: root,
+        replyTargetId: values.sharingId == null ? root : null,
         ...values,
       });
       if (account === blocked.id || account === muted.id) {
@@ -597,6 +605,7 @@ describe("Local MCP read services", () => {
           visibility: "direct",
           published: new Date(),
           replyTargetId: root,
+          inReplyToIri: postUrl("dm-limit"),
         }) satisfies NewPost,
     );
     await db.insert(posts).values(replies);
@@ -625,7 +634,7 @@ describe("Local MCP read services", () => {
     const child = await createPost(owner.id, "child", { replyTargetId: root });
     await db
       .update(posts)
-      .set({ replyTargetId: child })
+      .set({ replyTargetId: child, inReplyToIri: postUrl("child") })
       .where(eq(posts.id, root));
     expect(await reads.getThread(owner.id, postUrl("root"))).toMatchObject({
       ancestors: [{ id: child }],
@@ -634,7 +643,7 @@ describe("Local MCP read services", () => {
     });
     await db
       .update(posts)
-      .set({ replyTargetId: null })
+      .set({ replyTargetId: null, inReplyToIri: null })
       .where(eq(posts.id, root));
     await db.insert(posts).values(
       Array.from({ length: 100 }, (_, index) => ({
@@ -645,6 +654,7 @@ describe("Local MCP read services", () => {
         visibility: "public" as const,
         published: new Date(),
         replyTargetId: root,
+        inReplyToIri: postUrl("root"),
       })),
     );
     const finite = await reads.getThread(owner.id, postUrl("root"));

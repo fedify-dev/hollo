@@ -174,20 +174,20 @@ importers:
         specifier: ^3.1154.0
         version: 3.1154.0
       '@fedify/backfill':
-        specifier: ~2.4.6
-        version: 2.4.6
+        specifier: ~2.4.7
+        version: 2.4.7
       '@fedify/debugger':
-        specifier: ~2.4.6
-        version: 2.4.6(@fedify/fedify@2.4.6)
+        specifier: ~2.4.7
+        version: 2.4.7(@fedify/fedify@2.4.7)
       '@fedify/fedify':
-        specifier: ~2.4.6
-        version: 2.4.6
+        specifier: ~2.4.7
+        version: 2.4.7
       '@fedify/hono':
-        specifier: ~2.4.6
-        version: 2.4.6(@fedify/fedify@2.4.6)(hono@4.13.13)
+        specifier: ~2.4.7
+        version: 2.4.7(@fedify/fedify@2.4.7)(hono@4.13.13)
       '@fedify/interaction-controls':
-        specifier: ~2.4.6
-        version: 2.4.6(@fedify/fedify@2.4.6)
+        specifier: ~2.4.7
+        version: 2.4.7(@fedify/fedify@2.4.7)
       '@fedify/markdown-it-hashtag':
         specifier: ~0.3.0
         version: 0.3.0
@@ -195,17 +195,17 @@ importers:
         specifier: ~0.3.0
         version: 0.3.0
       '@fedify/postgres':
-        specifier: ~2.4.6
-        version: 2.4.6(@fedify/fedify@2.4.6)(postgres@3.4.9)
+        specifier: ~2.4.7
+        version: 2.4.7(@fedify/fedify@2.4.7)(postgres@3.4.9)
       '@fedify/vocab':
-        specifier: ~2.4.6
-        version: 2.4.6
+        specifier: ~2.4.7
+        version: 2.4.7
       '@fedify/vocab-runtime':
-        specifier: 2.4.6
-        version: 2.4.6
+        specifier: 2.4.7
+        version: 2.4.7
       '@fedify/webfinger':
-        specifier: ~2.4.6
-        version: 2.4.6
+        specifier: ~2.4.7
+        version: 2.4.7
       '@gukhanmun/loanwords-fst':
         specifier: ^0.3.0
         version: 0.3.0(@gukhanmun/types@0.2.0)
@@ -385,8 +385,8 @@ importers:
         specifier: ^2.38.2
         version: 2.38.2
       '@fedify/lint':
-        specifier: ~2.4.6
-        version: 2.4.6(@fedify/fedify@2.4.6)(@typescript/typescript6@6.0.2)(eslint@10.2.1(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
+        specifier: ~2.4.7
+        version: 2.4.7(@fedify/fedify@2.4.7)(@typescript/typescript6@6.0.2)(eslint@10.2.1(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
       '@iconify-json/lucide':
         specifier: ^1.2.147
         version: 1.2.147
@@ -1390,33 +1390,33 @@ packages:
   '@expressive-code/plugin-text-markers@0.44.2':
     resolution: {integrity: sha512-SNI7EgUSiADqbqUzzMbj1ZeC/r2pa5eg3KyFOGAd3a7EsIA4qzjXQLp+ODWQtHVDKFCdGs4J3ovSJUqvKIK96g==}
 
-  '@fedify/backfill@2.4.6':
-    resolution: {integrity: sha512-u/y4X72V2hL893J+uQQwt+Zn/VKXOx+m3NQHFIabsJdEWIDjXNiHQrGru2vVLFG70KhF5k0V35m5NhrcyeqMpg==}
+  '@fedify/backfill@2.4.7':
+    resolution: {integrity: sha512-VysMoln36NwP/FeIbQfn3/LaNqMJfq5Dlu+KluSwjq2ywSC3jvNqZjQgl/VjfhhMNAXJNkxV1Tgsi6270b+MgQ==}
 
-  '@fedify/debugger@2.4.6':
-    resolution: {integrity: sha512-WWrz7XIBs53HMc8k3l4FIH5pUqfAwAwj5fW4G7exL6fmbwso/Xbgtlxb8nL3cXVwBuhG+bDhIIoOdY+e1VME9w==}
+  '@fedify/debugger@2.4.7':
+    resolution: {integrity: sha512-O61HFDTp4RCXeq3FkRaVUcaEZowOECYUQg4RpHT2VC+IltTayK5SCN2uILe6GJ0ZQYEhiiIIsCBGrNCSqyc4cg==}
     peerDependencies:
-      '@fedify/fedify': ^2.4.6
+      '@fedify/fedify': ^2.4.7
 
-  '@fedify/fedify@2.4.6':
-    resolution: {integrity: sha512-ByOzrBbnNa4Nvks2QG2/DLVmT3yGuqO1y7wzj18+cOceFPMeiWvN2cZpDC6btOJo8auq1GRMQca+kF+4Zg/S5g==}
+  '@fedify/fedify@2.4.7':
+    resolution: {integrity: sha512-NKMvvQ5AY66YYtcj+UIQbEwEtZPtbhbZZnIZjjZCcOgs+vCXyOLMIrYLjauS0jGCabFl5YLUbOoZ9+fueSP/Ig==}
     engines: {bun: '>=1.1.0', deno: '>=2.0.0', node: '>=22.0.0'}
 
-  '@fedify/hono@2.4.6':
-    resolution: {integrity: sha512-45bEfq4Jjn0CRIa7QyBFyf6AGY0ynN73FNyl+QsnD7qsqPP+VGZa3N4q/JTPfpAKIYi94YClZvQ7r5Z5jZ/N6g==}
+  '@fedify/hono@2.4.7':
+    resolution: {integrity: sha512-0p/i4ydmNIrqr/vUtg00QD7X0+UN/QazExjeqOdr3aso1tdWqDpiT4anVHuAqqkCXgOUprCqqH4dcGrGGSVKpw==}
     peerDependencies:
-      '@fedify/fedify': ^2.4.6
+      '@fedify/fedify': ^2.4.7
       hono: ^4.0.0
 
-  '@fedify/interaction-controls@2.4.6':
-    resolution: {integrity: sha512-zIeXzKJrIKde0wVt2wtmazj0iBXKTbzSWkPlv8/b7RMX5DlJLjDrxL/ileiqQd3mMADX9gQI9+tJNzRYSypTJQ==}
+  '@fedify/interaction-controls@2.4.7':
+    resolution: {integrity: sha512-SLWqXvB/uQFUgjX1w8A09qMok6iTlkhPga7FBFj9FBbMflsqkNeJZAFrlnFdaAqjIVsMplzRXfjOU2aYGMs0hw==}
     peerDependencies:
-      '@fedify/fedify': ^2.4.6
+      '@fedify/fedify': ^2.4.7
 
-  '@fedify/lint@2.4.6':
-    resolution: {integrity: sha512-HUM9zjlWUhUGveZOUmgrrka7Upfr47idL67fzciIOVQOIR5rOJv+/LF5qjspieFOy36sGqTrTjIQOHNjDKa6Sg==}
+  '@fedify/lint@2.4.7':
+    resolution: {integrity: sha512-ljT/uz4F6mmIvCrnp+JNmFCmtiTG4/6eMfMNl8D5t/uceZ8ulUqnMmYYSeHVr5uDQBY/Fxd94fu8Oe5vu47O/w==}
     peerDependencies:
-      '@fedify/fedify': ^2.4.6
+      '@fedify/fedify': ^2.4.7
       eslint: '>=9.0.0'
     peerDependenciesMeta:
       eslint:
@@ -1428,30 +1428,30 @@ packages:
   '@fedify/markdown-it-mention@0.3.0':
     resolution: {integrity: sha512-4uVELsxh9AW0hzC6BVFqN59YWj6M/p6AZpwb/CQDjvcinfHyQp2yYtGDV4fBgsE5WC/ukpvU1pBNH20ts8TK4w==}
 
-  '@fedify/postgres@2.4.6':
-    resolution: {integrity: sha512-ybXKAmmWEwo9cEcTSVHU/bqiJHsPLIF8hTd0ARCMMU8MJHfvzEpPrh3T8AdE8xCzk5EBAOu0CAPRDwvYLALlpA==}
+  '@fedify/postgres@2.4.7':
+    resolution: {integrity: sha512-bD+MBbYuUBAt4blZ+z9y9hr57mjNL7jMU/zAMtsrQcsfHj1Cb/rdJ55GdZrELYLbGlPp7CmnR+HLRmA97iqmfA==}
     peerDependencies:
-      '@fedify/fedify': ^2.4.6
+      '@fedify/fedify': ^2.4.7
       postgres: ^3.4.7
 
-  '@fedify/uri-template@2.4.6':
-    resolution: {integrity: sha512-VGHlEdldFrXbLPHq85ZIu2pz9CMtQem7yWWudcY49Fh+NpXf77lSRyxn8EauD2g9ob+9bJyYTFKV5Sk3EQxaXA==}
+  '@fedify/uri-template@2.4.7':
+    resolution: {integrity: sha512-LtAPWRcCXWdBJ/reZYebCR/CaJIFRgqz4iAYYGNrZy0q//2h5v4pyO/Ay28wExhU02WxwBAERMcP9Qbb1K8iGw==}
     engines: {bun: '>=1.1.0', deno: '>=2.0.0', node: '>=22.0.0'}
 
-  '@fedify/vocab-runtime@2.4.6':
-    resolution: {integrity: sha512-RtVarlGZwnH4xKluUcL/Kv/bUbpglXN5LgJIRJnZWXowjqxOGnjxISEstVzZki7L6WhbkjRzgLbG/eTwVyWigQ==}
+  '@fedify/vocab-runtime@2.4.7':
+    resolution: {integrity: sha512-OUyuDWJfWaggLKPe0TtFZmxzbdJatcOoloY8QNQ76a4ZGrCIZrDhLmd1hZhobDGN2kmDL+XBjUN/uhm2Cngi7g==}
     engines: {bun: '>=1.1.0', deno: '>=2.0.0', node: '>=22.0.0'}
 
-  '@fedify/vocab-tools@2.4.6':
-    resolution: {integrity: sha512-67lgWKkxz5y8AIDd63gVf1Q23OUxWtJCeg4bgtdqWzY25DlSKKyt+AFsY1jiBPLDGpjLkiEzktis2vvNCURfcw==}
+  '@fedify/vocab-tools@2.4.7':
+    resolution: {integrity: sha512-oDmbb1h9YPs6wbaJoQXG3pv8oG30eWjfNZnDv+Pa7qPZq8wFvpUUDPeStU3DB7damEArflP+Ha+XikHAoaWORw==}
     engines: {bun: '>=1.1.0', deno: '>=2.0.0', node: '>=22.0.0'}
 
-  '@fedify/vocab@2.4.6':
-    resolution: {integrity: sha512-Qdw2x65e/vMt2jZbQ6JWjpc7nKHpbTwWjq+XtII07tw9WcDEnWk+G5hi1esY/vapqj2pScedqqeksbvAagQktA==}
+  '@fedify/vocab@2.4.7':
+    resolution: {integrity: sha512-UVEzfJHvhIuSJcic4Z2t4zG9sQKu4BCIzUqzdETVfycUkelvaY5qioIEc8o0IjEcgX05HbvdEAQemFVXp6Qwmw==}
     engines: {bun: '>=1.1.0', deno: '>=2.0.0', node: '>=22.0.0'}
 
-  '@fedify/webfinger@2.4.6':
-    resolution: {integrity: sha512-moCWEDb5fhX83AqkwoegM7dWN/k9d950X6kdLZh0ujRyP9F06e3DySnJjGJ1SpcVn+7m7AHrr47QWB+ZLQfSgA==}
+  '@fedify/webfinger@2.4.7':
+    resolution: {integrity: sha512-epTqyYZivtiq8KtTbEfeEtDuUoIgCa+F2TO9fHghe4BM6rJgw/09t1ulbMGsU0HMe1Ikq9RatIFWHyPxrCx7Nw==}
     engines: {bun: '>=1.1.0', deno: '>=2.0.0', node: '>=22.0.0'}
 
   '@fxts/core@1.26.0':
@@ -7697,14 +7697,14 @@ snapshots:
     dependencies:
       '@expressive-code/core': 0.44.2
 
-  '@fedify/backfill@2.4.6':
+  '@fedify/backfill@2.4.7':
     dependencies:
-      '@fedify/vocab': 2.4.6
-      '@fedify/vocab-runtime': 2.4.6
+      '@fedify/vocab': 2.4.7
+      '@fedify/vocab-runtime': 2.4.7
 
-  '@fedify/debugger@2.4.6(@fedify/fedify@2.4.6)':
+  '@fedify/debugger@2.4.7(@fedify/fedify@2.4.7)':
     dependencies:
-      '@fedify/fedify': 2.4.6
+      '@fedify/fedify': 2.4.7
       '@logtape/logtape': 2.3.10
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/context-async-hooks': 2.11.0(@opentelemetry/api@1.9.1)
@@ -7713,12 +7713,12 @@ snapshots:
       hono: 4.13.13
       temporal-polyfill: 1.0.5
 
-  '@fedify/fedify@2.4.6':
+  '@fedify/fedify@2.4.7':
     dependencies:
-      '@fedify/uri-template': 2.4.6
-      '@fedify/vocab': 2.4.6
-      '@fedify/vocab-runtime': 2.4.6
-      '@fedify/webfinger': 2.4.6
+      '@fedify/uri-template': 2.4.7
+      '@fedify/vocab': 2.4.7
+      '@fedify/vocab-runtime': 2.4.7
+      '@fedify/webfinger': 2.4.7
       '@logtape/logtape': 2.3.10
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/core': 2.12.0(@opentelemetry/api@1.9.1)
@@ -7735,21 +7735,21 @@ snapshots:
       temporal-polyfill: 1.0.5
       urlpattern-polyfill: 10.1.0
 
-  '@fedify/hono@2.4.6(@fedify/fedify@2.4.6)(hono@4.13.13)':
+  '@fedify/hono@2.4.7(@fedify/fedify@2.4.7)(hono@4.13.13)':
     dependencies:
-      '@fedify/fedify': 2.4.6
+      '@fedify/fedify': 2.4.7
       hono: 4.13.13
 
-  '@fedify/interaction-controls@2.4.6(@fedify/fedify@2.4.6)':
+  '@fedify/interaction-controls@2.4.7(@fedify/fedify@2.4.7)':
     dependencies:
-      '@fedify/fedify': 2.4.6
-      '@fedify/vocab': 2.4.6
-      '@fedify/vocab-runtime': 2.4.6
+      '@fedify/fedify': 2.4.7
+      '@fedify/vocab': 2.4.7
+      '@fedify/vocab-runtime': 2.4.7
       temporal-polyfill: 1.0.5
 
-  '@fedify/lint@2.4.6(@fedify/fedify@2.4.6)(@typescript/typescript6@6.0.2)(eslint@10.2.1(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)':
+  '@fedify/lint@2.4.7(@fedify/fedify@2.4.7)(@typescript/typescript6@6.0.2)(eslint@10.2.1(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)':
     dependencies:
-      '@fedify/fedify': 2.4.6
+      '@fedify/fedify': 2.4.7
       '@fxts/core': 1.26.0
       '@typescript-eslint/parser': 8.59.0(@typescript/typescript6@6.0.2)(eslint@10.2.1(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
       '@typescript-eslint/utils': 8.59.0(@typescript/typescript6@6.0.2)(eslint@10.2.1(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
@@ -7767,16 +7767,16 @@ snapshots:
     dependencies:
       markdown-it: 14.3.0
 
-  '@fedify/postgres@2.4.6(@fedify/fedify@2.4.6)(postgres@3.4.9)':
+  '@fedify/postgres@2.4.7(@fedify/fedify@2.4.7)(postgres@3.4.9)':
     dependencies:
-      '@fedify/fedify': 2.4.6
+      '@fedify/fedify': 2.4.7
       '@logtape/logtape': 2.3.10
       postgres: 3.4.9
       temporal-polyfill: 1.0.5
 
-  '@fedify/uri-template@2.4.6': {}
+  '@fedify/uri-template@2.4.7': {}
 
-  '@fedify/vocab-runtime@2.4.6':
+  '@fedify/vocab-runtime@2.4.7':
     dependencies:
       '@js-temporal/polyfill': 0.5.1
       '@logtape/logtape': 2.3.10
@@ -7788,18 +7788,18 @@ snapshots:
       pkijs: 3.4.0
       undici: 7.30.1
 
-  '@fedify/vocab-tools@2.4.6':
+  '@fedify/vocab-tools@2.4.7':
     dependencies:
       '@cfworker/json-schema': 4.1.1
       byte-encodings: 1.0.11
       es-toolkit: 1.52.0
       yaml: 2.9.1
 
-  '@fedify/vocab@2.4.6':
+  '@fedify/vocab@2.4.7':
     dependencies:
-      '@fedify/vocab-runtime': 2.4.6
-      '@fedify/vocab-tools': 2.4.6
-      '@fedify/webfinger': 2.4.6
+      '@fedify/vocab-runtime': 2.4.7
+      '@fedify/vocab-tools': 2.4.7
+      '@fedify/webfinger': 2.4.7
       '@logtape/logtape': 2.3.10
       '@multiformats/base-x': 4.0.1
       '@opentelemetry/api': 1.9.1
@@ -7809,9 +7809,9 @@ snapshots:
       pkijs: 3.4.0
       temporal-polyfill: 1.0.5
 
-  '@fedify/webfinger@2.4.6':
+  '@fedify/webfinger@2.4.7':
     dependencies:
-      '@fedify/vocab-runtime': 2.4.6
+      '@fedify/vocab-runtime': 2.4.7
       '@logtape/logtape': 2.3.10
       '@opentelemetry/api': 1.9.1
       es-toolkit: 1.46.1

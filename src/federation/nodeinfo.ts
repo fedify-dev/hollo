@@ -3,6 +3,7 @@ import { and, count, eq, exists, gt, sql } from "drizzle-orm";
 
 import metadata from "../../package.json" with { type: "json" };
 import { db } from "../db";
+import { isReplyPost, isTopLevelPost } from "../post-replies";
 import { accountOwners, posts } from "../schema";
 import { federation } from "./federation";
 
@@ -46,13 +47,11 @@ async function computeNodeInfo(): Promise<NodeInfo> {
   const [{ localPosts, localComments }] = await db
     .select({
       localPosts:
-        sql<number>`count(*) filter (where ${posts.replyTargetId} is null)`.mapWith(
+        sql<number>`count(*) filter (where ${isTopLevelPost()})`.mapWith(
           Number,
         ),
       localComments:
-        sql<number>`count(*) filter (where ${posts.replyTargetId} is not null)`.mapWith(
-          Number,
-        ),
+        sql<number>`count(*) filter (where ${isReplyPost()})`.mapWith(Number),
     })
     .from(posts)
     .innerJoin(accountOwners, eq(posts.accountId, accountOwners.id));

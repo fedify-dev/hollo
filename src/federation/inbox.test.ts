@@ -29,7 +29,7 @@ import type { Uuid } from "../uuid";
 import {
   onFollowAccepted,
   onFollowRejected,
-  onPostCreated,
+  onCreated,
   onPostUpdated,
   onQuoteAuthorizationDeleted,
   onQuoteRequestAccepted,
@@ -1745,7 +1745,7 @@ describe("quote request lifecycle", () => {
     const { requestCtx, sendActivity } = createRequestCtx();
     const json = quoteRequestJson(quotedPostIri);
     const create = async () =>
-      onPostCreated(
+      onCreated(
         requestCtx,
         new Create({
           actor: new URL(quoterIri),

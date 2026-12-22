@@ -192,3 +192,34 @@ describe("timeline block filtering", () => {
     ).toBe(false);
   });
 });
+
+describe("replies whose parent is unavailable", () => {
+  it("keeps an addressed DM in home and excludes it from lists", () => {
+    const owner = makeOwner();
+    const post = makePost({
+      visibility: "direct",
+      inReplyToIri: "https://remote.test/missing-parent",
+      mentions: [{ accountId: OWNER_ID }],
+    });
+    const list = {
+      accountOwner: owner,
+      members: [{ accountId: AUTHOR_ID }],
+      repliesPolicy: "followed",
+    } as unknown as Parameters<typeof shouldIncludePostInList>[1];
+
+    expect(shouldIncludePostInTimeline(post, owner)).toBe(true);
+    expect(shouldIncludePostInList(post, list)).toBe(false);
+  });
+
+  it("does not include an unmentioned reply as a top-level followed post", () => {
+    const owner = makeOwner({
+      account: { ...makeOwner().account, following: [makeFollow(AUTHOR_ID)] },
+    });
+    const post = makePost({
+      visibility: "public",
+      inReplyToIri: "https://remote.test/missing-parent",
+    });
+
+    expect(shouldIncludePostInTimeline(post, owner)).toBe(false);
+  });
+});

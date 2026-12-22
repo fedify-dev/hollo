@@ -1,12 +1,14 @@
 import type { InboxContext } from "@fedify/fedify";
 import { Delete } from "@fedify/vocab";
-import { beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanDatabase } from "../../tests/helpers";
 import db from "../db";
 import { accounts, instances, posts } from "../schema";
 import type { Uuid } from "../uuid";
 import { onPostDeleted } from "./inbox";
+import * as postModule from "./post";
 
 const ctx = {
   origin: "https://hollo.test",
@@ -85,6 +87,44 @@ describe("onPostDeleted", () => {
       where: { iri: { eq: post.iri } },
     });
     expect(remaining).toBeUndefined();
+  });
+
+  it("keeps the deletion committed if refreshing a related post fails", async () => {
+    const author = await seedRemoteAccount("remote.test", "author");
+    const replyTarget = await seedRemotePost(author.id, author.iri);
+    const quoteTarget = await seedRemotePost(author.id, author.iri);
+    const post = await seedRemotePost(author.id, author.iri);
+    await db
+      .update(posts)
+      .set({
+        replyTargetId: replyTarget.id,
+        inReplyToIri: replyTarget.iri,
+        quoteTargetId: quoteTarget.id,
+      })
+      .where(eq(posts.id, post.id));
+
+    const refresh = vi
+      .spyOn(postModule, "updatePostStats")
+      .mockRejectedValueOnce(new Error("Counter refresh unavailable"))
+      .mockResolvedValue(undefined);
+    try {
+      await onPostDeleted(
+        ctx,
+        new Delete({
+          actor: new URL(author.iri),
+          object: new URL(post.iri),
+        }),
+      );
+
+      const remaining = await db.query.posts.findFirst({
+        where: { id: { eq: post.id } },
+      });
+      expect(remaining).toBeUndefined();
+      expect(refresh).toHaveBeenNthCalledWith(1, db, { id: replyTarget.id });
+      expect(refresh).toHaveBeenNthCalledWith(2, db, { id: quoteTarget.id });
+    } finally {
+      refresh.mockRestore();
+    }
   });
 
   it("ignores Delete from an actor on a different origin than the author", async () => {

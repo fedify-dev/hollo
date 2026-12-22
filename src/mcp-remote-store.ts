@@ -220,7 +220,7 @@ export async function saveMcpRemotePost(
     prepared.parentIri == null || prepared.parentIri === prepared.post.iri
       ? []
       : await tx
-          .select({ id: posts.id })
+          .select({ id: posts.id, iri: posts.iri })
           .from(posts)
           .where(
             and(
@@ -251,6 +251,7 @@ export async function saveMcpRemotePost(
             ),
             accountId: account.id,
             replyTargetId: parent?.id ?? null,
+            inReplyToIri: parent?.iri ?? prepared.parentIri,
           })
           .onConflictDoNothing({ target: posts.iri })
           .returning({ id: posts.id });
@@ -311,7 +312,7 @@ export async function saveMcpRemotePost(
   if (parent != null) {
     await tx
       .update(posts)
-      .set({ replyTargetId: parent.id })
+      .set({ replyTargetId: parent.id, inReplyToIri: parent.iri })
       .where(
         and(
           eq(posts.id, existing.id),

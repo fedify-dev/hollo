@@ -7,7 +7,7 @@ import {
 } from "@fedify/vocab";
 import { zValidator } from "@hono/zod-validator";
 import { getLogger } from "@logtape/logtape";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 
@@ -24,10 +24,14 @@ import {
   type AccountOwnerVariables,
 } from "../../oauth/middleware";
 import { HANDLE_PATTERN } from "../../patterns";
-import { type Account } from "../../schema";
+import { type Account, posts } from "../../schema";
 import { buildSearchFilter, parseSearchQuery } from "../../search";
 import { uuid } from "../../uuid";
 import { postMedia } from "../v1/media";
+import {
+  buildPostVisibilityConditions,
+  getPostVisibilityScope,
+} from "../visibility";
 import instance from "./instance";
 import notificationsRoutes from "./notifications";
 
@@ -83,6 +87,14 @@ app.get(
     const owner = c.get("accountOwner");
     const query = c.req.valid("query");
     const q = query.q.trim();
+    const visibilityScope = await getPostVisibilityScope(owner.id);
+    const { quoteTarget, ...postRelations } = getPostRelations(owner.id);
+    const cachedPostMatch = (table: typeof posts) =>
+      sql`(${table.iri} = ${q} OR ${table.url} = ${q})
+        AND ${table.sharingId} IS NULL
+        AND ${table.published} <= NOW() + INTERVAL '5 minutes'`;
+    const visiblePost = (table: typeof posts) =>
+      buildPostVisibilityConditions(visibilityScope, table)!;
     // Check if query is a URL (for post search optimization)
     const isUrlQuery = q.startsWith("http://") || q.startsWith("https://");
     // Check if query is a WebFinger handle (e.g., @user@domain or user@domain)
@@ -108,14 +120,9 @@ app.get(
       query.offset < 1
         ? await db.query.posts.findMany({
             where: {
-              RAW: (posts, { and, eq, isNull, lte, or, sql }) =>
-                and(
-                  or(eq(posts.iri, q), eq(posts.url, q)),
-                  isNull(posts.sharingId),
-                  lte(posts.published, sql`NOW() + INTERVAL '5 minutes'`),
-                )!,
+              RAW: (posts) => and(cachedPostMatch(posts), visiblePost(posts))!,
             },
-            with: getPostRelations(owner.id),
+            with: postRelations,
           })
         : [];
     const fedCtx = federation.createContext(c.req.raw, undefined);
@@ -131,7 +138,12 @@ app.get(
       isResolvableQuery &&
       query.offset < 1 &&
       users.length < 1 &&
-      statuses.length < 1
+      statuses.length < 1 &&
+      // A hidden cache match still suppresses remote resolution.
+      (await db.query.posts.findFirst({
+        columns: { id: true },
+        where: { RAW: cachedPostMatch },
+      })) == null
     ) {
       try {
         resolved = await lookupObject(q, options);
@@ -181,7 +193,11 @@ app.get(
               const searchFilter = searchAst
                 ? buildSearchFilter(searchAst, posts, owner.id)
                 : sql`TRUE`;
-              let filter = and(searchFilter, isNull(posts.sharingId))!;
+              let filter = and(
+                searchFilter,
+                isNull(posts.sharingId),
+                visiblePost(posts),
+              )!;
               if (query.account_id != null) {
                 filter = and(filter, eq(posts.accountId, query.account_id))!;
               }
@@ -198,8 +214,10 @@ app.get(
                 where: {
                   // oxlint-disable-next-line typescript/dot-notation
                   id: { in: hits.map((hit) => hit["id"]) },
+                  sharingId: { isNull: true },
+                  RAW: visiblePost,
                 },
-                with: getPostRelations(owner.id),
+                with: postRelations,
                 orderBy: (posts, { desc }) => [
                   desc(eq(posts.iri, q)),
                   desc(eq(posts.url, q)),
@@ -225,21 +243,45 @@ app.get(
           if (!statuses.some((s) => s.id === resolvedPost.id)) {
             // Fetch with relations
             const fullPost = await db.query.posts.findFirst({
-              where: { id: { eq: resolvedPost.id } },
-              with: getPostRelations(owner.id),
+              where: {
+                id: { eq: resolvedPost.id },
+                sharingId: { isNull: true },
+                RAW: visiblePost,
+              },
+              with: postRelations,
             });
             if (fullPost != null) statuses.push(fullPost);
           }
         }
       }
     }
+    const resultStatuses = statuses.slice(0, query.limit);
+    const quoteIds = resultStatuses.flatMap((post) =>
+      post.quoteTargetId == null ? [] : [post.quoteTargetId],
+    );
+    const quotes =
+      quoteIds.length === 0
+        ? []
+        : await db.query.posts.findMany({
+            where: { id: { in: quoteIds }, RAW: visiblePost },
+            with: quoteTarget.with,
+          });
+    const quotesById = new Map(quotes.map((post) => [post.id, post]));
     return c.json({
       accounts: users
         .slice(0, query.limit)
         .map((u) => serializeAccount(u, c.req.url)),
-      statuses: statuses
-        .slice(0, query.limit)
-        .map((s) => serializePost(s, owner, c.req.url)),
+      statuses: resultStatuses.map((post) => {
+        const quote =
+          post.quoteTargetId == null
+            ? null
+            : (quotesById.get(post.quoteTargetId) ?? null);
+        return serializePost(
+          { ...post, quoteTargetId: quote?.id ?? null, quoteTarget: quote },
+          owner,
+          c.req.url,
+        );
+      }),
       hashtags: [],
     });
   },

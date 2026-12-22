@@ -261,6 +261,9 @@ describe("PostgreSQL poll admission", () => {
         (row) =>
           row.shape === "object" &&
           row.ordering_key === null &&
+          row.lease_token === null &&
+          row.lease_until === null &&
+          row.failed_attempts === null &&
           Number(row.days) === 0 &&
           Number(row.months) === 0,
       ),
@@ -281,6 +284,9 @@ describe("PostgreSQL poll admission", () => {
       "delay",
       "created",
       "ordering_key",
+      "lease_token",
+      "lease_until",
+      "failed_attempts",
     ]);
   });
 

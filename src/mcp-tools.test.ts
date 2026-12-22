@@ -376,6 +376,7 @@ describe("MCP read-only tools", () => {
         contentHtml: replyHtml,
         published,
         replyTargetId: root,
+        inReplyToIri: dmUrl,
       },
     ]);
     const thread = async (app: Hono, secret: string) =>

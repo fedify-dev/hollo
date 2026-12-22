@@ -227,6 +227,7 @@ describe("profile tagged page", { concurrent: false }, () => {
           type: "Note",
           accountId: account.id,
           replyTargetId,
+          inReplyToIri: replyTargetIri,
           visibility: "public",
           content: "画像付き投稿",
           contentHtml: "<p>画像付き投稿</p>",

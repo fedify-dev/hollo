@@ -500,6 +500,14 @@ app.post(
         : null;
     try {
       await db.transaction(async (tx) => {
+        const [replyTarget] =
+          data.in_reply_to_id == null
+            ? []
+            : await tx
+                .select()
+                .from(posts)
+                .where(eq(posts.id, data.in_reply_to_id))
+                .for("key share");
         let poll: Poll | null = null;
         if (data.poll != null) {
           const expires = new Date(Date.now() + data.poll.expires_in * 1000);
@@ -531,6 +539,7 @@ app.post(
             accountId: owner.id,
             applicationId: token.applicationId,
             replyTargetId: data.in_reply_to_id,
+            inReplyToIri: replyTarget?.iri ?? null,
             quoteTargetId,
             quoteTargetIri: quoteTarget?.iri ?? null,
             quoteState,
@@ -591,12 +600,7 @@ app.post(
           ...insertedRows[0],
           sharing: null,
           mentions: mentionObjects,
-          replyTarget:
-            insertedRows[0].replyTargetId == null
-              ? null
-              : ((await db.query.posts.findFirst({
-                  where: { id: { eq: insertedRows[0].replyTargetId } },
-                })) ?? null),
+          replyTarget: replyTarget ?? null,
         });
       });
     } catch (error) {
@@ -1031,8 +1035,15 @@ app.get(
   async (c) => {
     const id = c.req.param("id");
     if (!isUuid(id)) return c.json({ error: "Record not found" }, 404);
+
+    const visibilityScope = await getPostVisibilityScope(
+      c.get("token").accountOwnerId,
+    );
     const post = await db.query.posts.findFirst({
-      where: { id: { eq: id } },
+      where: {
+        id: { eq: id },
+        RAW: (posts) => buildPostVisibilityConditions(visibilityScope, posts)!,
+      },
     });
     if (post == null) return c.json({ error: "Record not found" }, 404);
     return c.json({
@@ -1288,6 +1299,7 @@ app.post(
           accountId: owner.id,
           applicationId: token.applicationId,
           replyTargetId: null,
+          inReplyToIri: null,
           quoteTargetId: null,
           sharingId: originalPostId,
           pollId: null,

@@ -294,9 +294,11 @@ export async function processRemoteReplyScrapeJob(
           await lockScrapeAttempt(tx, job);
           if (localOnly) options.signal?.throwIfAborted();
           else loader.check();
-          const actualParent = await tx.query.posts.findFirst({
-            where: { iri: { eq: parentIri.href } },
-          });
+          const [actualParent] = await tx
+            .select({ id: posts.id, iri: posts.iri })
+            .from(posts)
+            .where(eq(posts.iri, parentIri.href))
+            .for("key share");
           const child = await tx.query.posts.findFirst({
             where: { iri: { eq: childIri } },
           });
@@ -316,7 +318,10 @@ export async function processRemoteReplyScrapeJob(
           if (ancestry.length > 0) return;
           await tx
             .update(posts)
-            .set({ replyTargetId: actualParent.id })
+            .set({
+              replyTargetId: actualParent.id,
+              inReplyToIri: actualParent.iri,
+            })
             .where(and(eq(posts.id, child.id), isNull(posts.replyTargetId)));
           // The child may have entered inboxes as a root before its parent
           // arrived. Reapply the existing reply policies in the same transaction.

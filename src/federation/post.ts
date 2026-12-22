@@ -26,10 +26,10 @@ import {
   Update,
   Video,
 } from "@fedify/vocab";
+import { FetchError } from "@fedify/vocab-runtime";
 import { getLogger } from "@logtape/logtape";
 import { and, count, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { escape } from "es-toolkit";
-import mime from "mime";
 import { isSSRFSafeURL } from "ssrfcheck";
 
 import type { DatabaseLike } from "../db";
@@ -67,6 +67,7 @@ import {
   persistAccountByIri,
   type PersistAccountOptions,
 } from "./account";
+import { fetchRemoteAttachment } from "./attachment";
 import { toDate, toTemporalInstant } from "./date";
 import { toEmoji } from "./emoji";
 import { federation } from "./federation";
@@ -77,7 +78,7 @@ import {
 } from "./quote";
 import { persistRemoteEmojiReactions } from "./reactions";
 import { enqueueRemoteReplyScrape } from "./replies";
-import { appendPostToTimelines } from "./timeline";
+import { appendPostToTimelines, refreshPostInTimelines } from "./timeline";
 
 const logger = getLogger(["hollo", "federation", "post"]);
 
@@ -231,6 +232,42 @@ type PersistedPost = Post & {
   mentions: Mention[];
 };
 
+export function getNonBlankPostContent(object: ASPost) {
+  return object.contents.find((content) => content.toString().trim() !== "");
+}
+
+async function getOptionalReplyTarget(
+  object: ASPost,
+  parentIri: string,
+  loader: vocab.DocumentLoader,
+  options: PersistAccountOptions,
+) {
+  let unavailable: FetchError | undefined;
+  try {
+    return await object.getReplyTarget({
+      ...options,
+      documentLoader: async (url, loaderOptions) => {
+        try {
+          return await loader(url, loaderOptions);
+        } catch (error) {
+          if (
+            url === parentIri &&
+            error instanceof FetchError &&
+            error.response != null &&
+            [401, 403, 404, 410].includes(error.response.status)
+          ) {
+            unavailable = error;
+          }
+          throw error;
+        }
+      },
+    });
+  } catch (error) {
+    if (unavailable != null && error === unavailable) return null;
+    throw error;
+  }
+}
+
 export async function persistPost(
   db: DatabaseLike,
   object: ASPost,
@@ -245,6 +282,7 @@ export async function persistPost(
     persistPrepared?: (
       write: (db: DatabaseLike) => Promise<PersistedPost | null>,
     ) => Promise<PersistedPost | null>;
+    replyTargetFailure?: "direct-inbox" | "inbox-ancestor";
   } = {},
 ): Promise<
   | (Post & {
@@ -254,6 +292,7 @@ export async function persistPost(
   | null
 > {
   if (object.id == null) return null;
+  const postIri = object.id.href;
   const existingPost = await db.query.posts.findFirst({
     with: { account: { with: { owner: true } }, mentions: true },
     where: { iri: { eq: object.id.href } },
@@ -282,6 +321,7 @@ export async function persistPost(
     );
     return null;
   }
+  const { replyTargetFailure, ...lookupOptions } = options;
   const actor = await object.getAttribution(options);
   logger.debug("Fetched actor: {actor}", { actor });
   if (!isActor(actor)) return null;
@@ -289,43 +329,51 @@ export async function persistPost(
     options?.account != null && options.account.iri === actor.id?.href
       ? options.account
       : await persistAccount(db, actor, baseUrl, {
-          ...options,
+          ...lookupOptions,
           skipUpdate: true,
         });
   logger.debug("Persisted account: {account}", { account });
   if (account == null) return null;
-  let replyTargetId: Uuid | null = null;
+  const to = new Set(object.toIds.map((url) => url.href));
+  const cc = new Set(object.ccIds.map((url) => url.href));
+  const visibility = to.has(vocab.PUBLIC_COLLECTION.href)
+    ? "public"
+    : cc.has(vocab.PUBLIC_COLLECTION.href)
+      ? "unlisted"
+      : account.followersUrl != null && to.has(account.followersUrl)
+        ? "private"
+        : "direct";
+  const tolerateMissingParent =
+    replyTargetFailure === "inbox-ancestor" ||
+    (replyTargetFailure === "direct-inbox" && visibility === "direct");
+  const declaredParentIri = object.replyTargetId?.href ?? null;
   let replyTargetObj: Post | null = null;
-  if (object.replyTargetId != null) {
-    if (
-      options.replyTarget != null &&
-      options.replyTarget.iri === object.replyTargetId?.href
-    ) {
-      replyTargetId = options.replyTarget.id;
+  if (declaredParentIri != null) {
+    if (options.replyTarget?.iri === declaredParentIri) {
+      replyTargetObj = options.replyTarget;
     } else {
-      const result = await db
-        .select()
-        .from(posts)
-        .where(eq(posts.iri, object.replyTargetId.href))
-        .limit(1);
-      if (result != null && result.length > 0) {
-        replyTargetId = result[0].id;
-        replyTargetObj = result[0];
-        logger.debug("The reply target is already persisted: {replyTargetId}", {
-          replyTargetId,
-        });
-      } else if (options.fetchReplyTarget !== false) {
-        logger.debug("Persisting the reply target...");
-        const replyTarget = await object.getReplyTarget(options);
+      replyTargetObj =
+        (await db.query.posts.findFirst({
+          where: { iri: { eq: declaredParentIri } },
+        })) ?? null;
+      if (replyTargetObj == null && options.fetchReplyTarget !== false) {
+        const replyTarget =
+          tolerateMissingParent && options.documentLoader != null
+            ? await getOptionalReplyTarget(
+                object,
+                declaredParentIri,
+                options.documentLoader,
+                options,
+              )
+            : await object.getReplyTarget(options);
         if (isPost(replyTarget)) {
           replyTargetObj = await persistPost(db, replyTarget, baseUrl, {
             ...options,
+            replyTargetFailure: tolerateMissingParent
+              ? "inbox-ancestor"
+              : undefined,
             skipUpdate: true,
           });
-          logger.debug("Persisted the reply target: {replyTarget}", {
-            replyTarget: replyTargetObj,
-          });
-          replyTargetId = replyTargetObj?.id ?? null;
         }
       }
     }
@@ -354,7 +402,7 @@ export async function persistPost(
         db,
         tag.href.href,
         baseUrl,
-        options,
+        lookupOptions,
       );
       if (account == null) continue;
       mentionedAccounts.set(account.id, account);
@@ -412,6 +460,7 @@ export async function persistPost(
       if (isPost(quoteTarget)) {
         const quoteTargetObj = await persistPost(db, quoteTarget, baseUrl, {
           ...options,
+          replyTargetFailure: undefined,
           skipUpdate: true,
         });
         logger.debug("Persisted the quote target: {quoteTarget}", {
@@ -423,16 +472,15 @@ export async function persistPost(
       }
     }
   }
-  const to = new Set(object.toIds.map((url) => url.href));
-  const cc = new Set(object.ccIds.map((url) => url.href));
   const repliesIri = object.repliesId;
   const shares = await object.getShares(options);
   const likes = await object.getLikes(options);
+  const content = getNonBlankPostContent(object) ?? object.content;
   const previewLink =
-    object.content == null
+    content == null
       ? null
       : await extractPreviewLink(
-          object.content.toString(),
+          content.toString(),
           previewLinkExclusions,
           [
             object.id?.href,
@@ -526,7 +574,6 @@ export async function persistPost(
           : "Note",
     accountId: account.id,
     applicationId: null,
-    replyTargetId,
     sharingId: null,
     quoteTargetId,
     quoteTargetIri,
@@ -541,16 +588,10 @@ export async function persistPost(
           ? "accepted"
           : "unauthorized",
     quoteAuthorizationIri: preservedQuoteAuthorizationIri,
-    visibility: to.has(vocab.PUBLIC_COLLECTION.href)
-      ? "public"
-      : cc.has(vocab.PUBLIC_COLLECTION.href)
-        ? "unlisted"
-        : account.followersUrl != null && to.has(account.followersUrl)
-          ? "private"
-          : "direct",
+    visibility,
     name,
     summary: object.summary?.toString(),
-    contentHtml: object.content?.toString(),
+    contentHtml: content?.toString(),
     language: getLanguage(object, name != null),
     previewCard,
     tags,
@@ -576,51 +617,91 @@ export async function persistPost(
       ? sql`${localQuoteTarget.iri + "/quote_authorizations/"}::text || ${posts.id}::text`
       : sql`NULL::text`;
 
-  const postIri = object.id.href;
   const persistValues = async (database: DatabaseLike) => {
-    // Keep the acceptance transition and its notification in one short
-    // transaction. Network/media work remains outside it, so a retry after
-    // a failed attachment fetch cannot lose the notification.
-    const previous =
-      localQuoteTarget == null
-        ? existingPost
-        : (
-            await database
-              .select({
-                quoteTargetId: posts.quoteTargetId,
-                quoteState: posts.quoteState,
-              })
-              .from(posts)
-              .where(eq(posts.iri, postIri))
-              .for("update")
-          )[0];
-    const inserted = await database
-      .insert(posts)
-      .values({
-        ...values,
-        repliesCount: existingPost?.repliesCount ?? 0,
-        id: postId,
-        iri: postIri,
-      })
-      .onConflictDoUpdate({
-        target: [posts.iri],
-        set: {
-          ...values,
+    const parentId = replyTargetObj?.id ?? null;
+    const [parent] =
+      parentId == null
+        ? []
+        : await database
+            .select({ id: posts.id, iri: posts.iri })
+            .from(posts)
+            .where(eq(posts.id, parentId))
+            .for("key share");
+    const postValues = {
+      ...values,
+      replyTargetId: tolerateMissingParent ? (parent?.id ?? null) : parentId,
+      inReplyToIri: parent?.iri ?? declaredParentIri,
+    };
+    const insertPost = () =>
+      database
+        .insert(posts)
+        .values({
+          ...postValues,
+          repliesCount: existingPost?.repliesCount ?? 0,
+          id: postId,
+          iri: postIri,
+        })
+        .onConflictDoNothing({ target: [posts.iri] })
+        .returning({ id: posts.id });
+    const [inserted] = await insertPost();
+    const [previous] =
+      inserted != null || options.skipUpdate
+        ? []
+        : await database
+            .select({
+              id: posts.id,
+              replyTargetId: posts.replyTargetId,
+              quoteTargetId: posts.quoteTargetId,
+              quoteState: posts.quoteState,
+            })
+            .from(posts)
+            .where(eq(posts.iri, postIri))
+            .for("no key update");
+    if (inserted == null && previous == null) {
+      if (options.skipUpdate || (await insertPost()).length === 0) {
+        return undefined;
+      }
+    } else if (previous != null) {
+      // Preserve moderation decisions that arrived while remote objects loaded.
+      await database
+        .update(posts)
+        .set({
+          ...postValues,
           quoteState: sql`CASE
-          WHEN ${storedRevoked} THEN 'revoked'::quote_state
-          WHEN ${quoteTargetId}::uuid IS NULL THEN NULL
-          WHEN ${storedAccepted} THEN 'accepted'::quote_state
-          ELSE ${values.quoteState}::quote_state END`,
+            WHEN ${storedRevoked} THEN 'revoked'::quote_state
+            WHEN ${quoteTargetId}::uuid IS NULL THEN NULL
+            WHEN ${storedAccepted} THEN 'accepted'::quote_state
+            ELSE ${values.quoteState}::quote_state END`,
           quoteAuthorizationIri: sql`CASE
-          WHEN ${storedRevoked} THEN NULL
-          WHEN ${quoteAuthorizationIri}::text IS NOT NULL THEN ${quoteAuthorizationIri}::text
-          WHEN ${storedAccepted} THEN ${posts.quoteAuthorizationIri}
-          ELSE ${impoliteAuthorization} END`,
-        },
-        setWhere: options.skipUpdate ? sql`false` : eq(posts.iri, postIri),
-      })
-      .returning({ id: posts.id });
-    if (options.skipUpdate && inserted.length === 0) return undefined;
+            WHEN ${storedRevoked} THEN NULL
+            WHEN ${quoteAuthorizationIri}::text IS NOT NULL THEN ${quoteAuthorizationIri}::text
+            WHEN ${storedAccepted} THEN ${posts.quoteAuthorizationIri}
+            ELSE ${impoliteAuthorization} END`,
+        })
+        .where(eq(posts.id, previous.id));
+      if (previous.replyTargetId !== postValues.replyTargetId) {
+        const affected = [
+          previous.replyTargetId,
+          postValues.replyTargetId,
+        ].filter((id) => id != null);
+        const localParents = await database
+          .select({ id: posts.id })
+          .from(posts)
+          .where(
+            and(
+              inArray(posts.id, affected),
+              inArray(
+                posts.accountId,
+                database.select({ id: accountOwners.id }).from(accountOwners),
+              ),
+            ),
+          )
+          .orderBy(posts.id)
+          .for("no key update");
+        for (const parent of localParents)
+          await updatePostStats(database, parent);
+      }
+    }
     const post = await database.query.posts.findFirst({
       where: { iri: { eq: postIri } },
     });
@@ -656,9 +737,7 @@ export async function persistPost(
   // media transport fails. Only scrape callers require complete atomic items.
   const earlyPost =
     options.persistPrepared == null
-      ? localQuoteTarget == null
-        ? await persistValues(db)
-        : await db.transaction(persistValues)
+      ? await db.transaction(persistValues)
       : undefined;
   if (options.persistPrepared == null && earlyPost == null) {
     if (!options.skipUpdate) return null;
@@ -669,6 +748,30 @@ export async function persistPost(
       })) ?? null
     );
   }
+
+  const writeMentions = async (db: DatabaseLike, postId: Uuid) => {
+    const mentionRows: Mention[] = [];
+    await db.delete(mentions).where(eq(mentions.postId, postId));
+    for (const account of mentionedAccounts.values()) {
+      const result = await db
+        .insert(mentions)
+        .values({
+          accountId: account.id,
+          postId: postId,
+        })
+        .onConflictDoNothing({
+          target: [mentions.accountId, mentions.postId],
+        })
+        .returning();
+      mentionRows.push(...result);
+    }
+    await refreshPostInTimelines(db, postId, {
+      allowMutedAuthor: existingPost != null,
+    });
+    return mentionRows;
+  };
+  const earlyMentionRows =
+    earlyPost == null ? undefined : await writeMentions(db, earlyPost.id);
 
   // Resolve poll options and attachment transport before the write phase.
   // Scrape workers can then fence and commit complete items without holding
@@ -709,88 +812,42 @@ export async function persistPost(
         ? attachment.url.href?.href
         : attachment.url?.href;
     if (url == null || !isSSRFSafeURL(url)) continue;
+    const download = await fetchRemoteAttachment(
+      url,
+      attachment.mediaType,
+      REMOTE_MEDIA_THUMBNAILS,
+    ).catch(() => {
+      logger.debug("Skipped media download for post {postId}", {
+        postId: earlyPost?.id ?? postId,
+      });
+      return null;
+    });
+    if (download == null) continue;
+    const { mediaType, bytes } = download;
     const id = uuidv7();
-    let mediaType: string | null;
-    let thumbnail: Thumbnail;
-    let metadata: { width?: number; height?: number };
-    if (REMOTE_MEDIA_THUMBNAILS) {
-      const response = await fetch(url);
-      mediaType = response.headers.get("Content-Type") ?? attachment.mediaType;
-      if (mediaType == null) continue;
+    const width = attachment.width ?? 512;
+    const height = attachment.height ?? 512;
+    let metadata: { width?: number; height?: number } = { width, height };
+    let thumbnail: Thumbnail = {
+      thumbnailUrl: url,
+      thumbnailType: mediaType,
+      thumbnailWidth: width,
+      thumbnailHeight: height,
+    };
+    if (bytes != null) {
       try {
-        const imageData = new Uint8Array(await response.arrayBuffer());
-        let imageBytes: Uint8Array = imageData;
-        if (mediaType.startsWith("video/")) {
-          imageBytes = await makeVideoScreenshot(imageData);
-        }
+        const imageData = new Uint8Array(bytes);
+        const imageBytes = mediaType.startsWith("video/")
+          ? await makeVideoScreenshot(imageData)
+          : imageData;
         const { default: sharp } = await import("sharp");
         const image = sharp(imageBytes);
-        metadata = await image.metadata();
+        const imageMetadata = await image.metadata();
         thumbnail = await uploadThumbnail(id, image);
+        metadata = imageMetadata;
       } catch {
-        metadata = {
-          width: attachment.width ?? 512,
-          height: attachment.height ?? 512,
-        };
-        thumbnail = {
-          thumbnailUrl: url,
-          thumbnailType: mediaType,
-          thumbnailWidth: metadata.width!,
-          thumbnailHeight: metadata.height!,
-        };
+        // Keep the original URL when a thumbnail cannot be produced.
       }
-    } else {
-      // REMOTE_MEDIA_THUMBNAILS=off: skip the body download and the sharp
-      // pipeline.  Operators rely on the media proxy (or the remote server
-      // directly) to serve the preview.
-      mediaType = attachment.mediaType ?? null;
-      if (mediaType == null) {
-        // The ActivityPub object didn't carry mediaType.  Probe the
-        // upstream so we don't drop the attachment outright (the prefetch
-        // path used to recover this from the response headers of the body
-        // GET).  Try HEAD first, then a tiny Range GET for CDNs that
-        // reject HEAD (some return 405; some return 200 with the wrong
-        // Content-Type), then fall back to MIME-by-extension.
-        try {
-          const head = await fetch(url, { method: "HEAD" });
-          if (head.ok) mediaType = head.headers.get("Content-Type");
-        } catch {
-          // ignore — keep trying the GET fallback below
-        }
-        if (mediaType == null) {
-          try {
-            const ranged = await fetch(url, {
-              headers: { Range: "bytes=0-0" },
-            });
-            // 200 OK (server ignored Range) and 206 Partial Content both
-            // give us usable headers; cancel the body either way.
-            if (ranged.status === 200 || ranged.status === 206) {
-              mediaType = ranged.headers.get("Content-Type");
-            }
-            await ranged.body?.cancel().catch(() => {});
-          } catch {
-            // ignore — fall through to extension inference
-          }
-        }
-        if (mediaType == null) {
-          try {
-            mediaType = mime.getType(new URL(url).pathname);
-          } catch {
-            // ignore — leave mediaType null so we skip below
-          }
-        }
-      }
-      if (mediaType == null) continue;
-      metadata = {
-        width: attachment.width ?? 512,
-        height: attachment.height ?? 512,
-      };
-      thumbnail = {
-        thumbnailUrl: url,
-        thumbnailType: mediaType,
-        thumbnailWidth: metadata.width!,
-        thumbnailHeight: metadata.height!,
-      };
     }
     preparedMedia.push({
       id,
@@ -809,11 +866,7 @@ export async function persistPost(
   const writePrepared = async (
     db: DatabaseLike,
   ): Promise<PersistedPost | null> => {
-    let post =
-      earlyPost ??
-      (localQuoteTarget == null
-        ? await persistValues(db)
-        : await db.transaction(persistValues));
+    let post = earlyPost ?? (await db.transaction(persistValues));
     if (post == null) {
       if (!options.skipUpdate) return null;
       return (
@@ -914,21 +967,7 @@ export async function persistPost(
         }
       }
     }
-    const mentionRows: Mention[] = [];
-    await db.delete(mentions).where(eq(mentions.postId, post.id));
-    for (const account of mentionedAccounts.values()) {
-      const result = await db
-        .insert(mentions)
-        .values({
-          accountId: account.id,
-          postId: post.id,
-        })
-        .onConflictDoNothing({
-          target: [mentions.accountId, mentions.postId],
-        })
-        .returning();
-      mentionRows.push(...result);
-    }
+    const mentionRows = earlyMentionRows ?? (await writeMentions(db, post.id));
     await db.delete(media).where(eq(media.postId, post.id));
     for (const medium of preparedMedia) {
       await db.insert(media).values({ ...medium, postId: post.id });
@@ -950,12 +989,6 @@ export async function persistPost(
         contextIri: object.contextIds[0],
       });
     }
-    await appendPostToTimelines(db, {
-      ...post,
-      sharing: null,
-      mentions: mentionRows,
-      replyTarget: replyTargetObj,
-    });
     if (rescheduledPollId != null) {
       await enqueuePollNotification(db, rescheduledPollId, baseUrl);
     }
@@ -1058,6 +1091,7 @@ export async function persistSharingPost(
       accountId: account.id,
       applicationId: null,
       replyTargetId: null,
+      inReplyToIri: null,
       sharingId: originalPost.id,
       quoteTargetId: null,
       pollId: null,
@@ -1139,6 +1173,11 @@ export async function persistPollVote(
   if (post == null) return null;
   const poll = post.poll;
   if (poll == null) return null;
+  const optionTitle = object.name.toString();
+  const option = poll.options.find(
+    (candidate) => candidate.title === optionTitle,
+  );
+  if (option == null) return null;
   const voter = await persistAccountByIri(
     db,
     object.attributionId.href,
@@ -1175,14 +1214,12 @@ export async function persistPollVote(
         .where(eq(polls.id, poll.id));
     }
   }
-  const optionTitle = object.name.toString();
-  const optionIndex = poll.options.findIndex((o) => o.title === optionTitle);
   const votes = await db
     .insert(pollVotes)
     .values({
       accountId: voter.id,
       pollId: poll.id,
-      optionIndex,
+      optionIndex: option.index,
     })
     .returning();
   if (votes.length < 1) return null;

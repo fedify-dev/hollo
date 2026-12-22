@@ -929,6 +929,7 @@ describe("remote replies scrape worker", () => {
               type: "Note",
               accountId: replyer.id,
               replyTargetId: postId,
+              inReplyToIri: postIri,
               visibility: "public",
               contentHtml: "<p>Reply</p>",
               content: "Reply",
@@ -1907,6 +1908,7 @@ describe("FEP-f228 conversation backfill", () => {
       id: uuidv7(),
       iri: knownIri,
       replyTargetId: seed.postId,
+      inReplyToIri: seed.postIri,
     });
     const unseen = "https://remote.test/posts/unseen";
     const loader = vi.fn(

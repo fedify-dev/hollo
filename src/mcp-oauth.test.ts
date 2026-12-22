@@ -293,6 +293,7 @@ describe("MCP OAuth issuer", () => {
         visibility: "direct",
         published: new Date(),
         replyTargetId: root,
+        inReplyToIri: rootUrl,
       },
     ]);
     const thread = await app.request(resource, {

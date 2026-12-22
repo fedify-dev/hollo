@@ -148,6 +148,7 @@ describe("MCP thread backfill", () => {
         visibility: "private",
         published: new Date(),
         replyTargetId: rootId,
+        inReplyToIri: iri,
       });
       expect(await f.getThread(ctx, iri, true)).toMatchObject({ replies: [] });
       expect(
@@ -273,6 +274,7 @@ describe("MCP thread backfill", () => {
         visibility: "direct",
         published: new Date(),
         replyTargetId: id,
+        inReplyToIri: root,
       },
     ]);
     const before = await f.getThread(ctx, root);

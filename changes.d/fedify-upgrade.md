@@ -1,7 +1,7 @@
 ---
 priority: -140
 ---
- -  Upgraded Fedify to 2.4.6.  This includes fixes for SSRF protection,
+ -  Upgraded Fedify to 2.4.7.  This includes fixes for SSRF protection,
     WebFinger and NodeInfo lookups, outgoing activity delivery, embedded
     JSON-LD origin checks, and origin validation during backfill.
     [[GHSA-r48c-xx2h-fv4g], [GHSA-9pmv-w936-hj3f], [GHSA-64hq-2hgr-q4pm],

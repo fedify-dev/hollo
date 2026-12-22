@@ -6,7 +6,7 @@ Version 0.10.0
 
 To be released.
 
- -  Upgraded Fedify to 2.4.6.  This includes fixes for SSRF protection,
+ -  Upgraded Fedify to 2.4.7.  This includes fixes for SSRF protection,
     WebFinger and NodeInfo lookups, outgoing activity delivery, embedded
     JSON-LD origin checks, and origin validation during backfill.
     [[GHSA-r48c-xx2h-fv4g], [GHSA-9pmv-w936-hj3f], [GHSA-64hq-2hgr-q4pm],
@@ -257,6 +257,54 @@ To be released.
 [#710]: https://github.com/fedify-dev/hollo/pull/710
 [#711]: https://github.com/fedify-dev/hollo/pull/711
 [#712]: https://github.com/fedify-dev/hollo/pull/712
+
+
+Version 0.9.27
+--------------
+
+Released on December 22, 2026.
+
+ -  Fixed federated post deletions being rolled back when recalculating
+    counts on related posts fails.  [[GHSA-j6pq-qhgg-5p4q]]
+
+ -  Fixed a server-side request forgery (SSRF) vulnerability in remote post
+    attachment downloads.  Hollo now validates and pins the destination
+    address for the initial request and for each redirect.  If a download
+    fails, Hollo skips that attachment and continues processing the post.
+    [[GHSA-r5cc-8pc8-9529]]
+
+ -  Save incoming direct replies from the verified author and notify local
+    mentions when the parent lookup returns HTTP 401, 403, 404, or 410. Keep
+    the parent IRI for reply filters, and store named replies with a body
+    even when their title matches a poll choice.
+    Keep cached timelines consistent when a reply target changes.
+    Upgrading an existing database requires the [reply target IRI cutover].
+    [[#713], [#714]]
+
+ -  Fixed a security vulnerability in `/api/v2/search`. Search results now
+    include only posts the authenticated account can view, including cached
+    and remotely resolved results and quoted posts.
+    [[GHSA-4h9w-hgj4-5q5q]]
+
+ -  Fixed a security vulnerability in the status source API.  Source text
+    and content warnings now follow the same visibility rules as status
+    retrieval.  [[GHSA-4c2p-ggpg-c87w]]
+
+ -  Upgraded Fedify to [2.2.22] to fix a security vulnerability in RFC 9421
+    HTTP Message Signatures.  Fedify now rejects signatures that cover too
+    little of the request and declines `Accept-Signature` challenges that
+    ask for insufficient coverage.
+    [[GHSA-hf54-gfqq-c65c]]
+
+[GHSA-j6pq-qhgg-5p4q]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-j6pq-qhgg-5p4q
+[GHSA-r5cc-8pc8-9529]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-r5cc-8pc8-9529
+[reply target IRI cutover]: DEPLOYMENT.md#reply-target-iri-cutover
+[GHSA-4h9w-hgj4-5q5q]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-4h9w-hgj4-5q5q
+[GHSA-4c2p-ggpg-c87w]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-4c2p-ggpg-c87w
+[2.2.22]: https://github.com/fedify-dev/fedify/releases/tag/2.2.22
+[GHSA-hf54-gfqq-c65c]: https://github.com/fedify-dev/fedify/security/advisories/GHSA-hf54-gfqq-c65c
+[#713]: https://github.com/fedify-dev/hollo/issues/713
+[#714]: https://github.com/fedify-dev/hollo/pull/714
 
 
 Version 0.9.26
@@ -1159,6 +1207,46 @@ Released on May 20, 2026.
 [#491]: https://github.com/fedify-dev/hollo/pull/491
 [#492]: https://github.com/fedify-dev/hollo/issues/492
 [#493]: https://github.com/fedify-dev/hollo/pull/493
+
+
+Version 0.8.19
+--------------
+
+Released on December 22, 2026.
+
+ -  Fixed federated post deletions being rolled back when recalculating
+    counts on related posts fails.  [[GHSA-j6pq-qhgg-5p4q]]
+
+ -  Fixed a server-side request forgery (SSRF) vulnerability in remote post
+    attachment downloads.  Hollo now validates and pins the destination
+    address for the initial request and for each redirect.  If a download
+    fails, Hollo skips that attachment and continues processing the post.
+    [[GHSA-r5cc-8pc8-9529]]
+
+ -  Save incoming direct replies from the verified author and notify local
+    mentions when the parent lookup returns HTTP 401, 403, 404, or 410. Keep
+    the parent IRI for reply filters, and store named replies with a body
+    even when their title matches a poll choice.
+    Keep cached timelines consistent when a reply target changes.
+    Upgrading an existing database requires the [reply target IRI cutover].
+    [[#713], [#714]]
+
+ -  Fixed a security vulnerability in `/api/v2/search`. Search results now
+    include only posts the authenticated account can view, including cached
+    and remotely resolved results and quoted posts.
+    [[GHSA-4h9w-hgj4-5q5q]]
+
+ -  Fixed a security vulnerability in the status source API.  Source text
+    and content warnings now follow the same visibility rules as status
+    retrieval.  [[GHSA-4c2p-ggpg-c87w]]
+
+ -  Upgraded Fedify to [2.1.33] to fix a security vulnerability in RFC 9421
+    HTTP Message Signatures.  Fedify now rejects signatures that cover too
+    little of the request and declines `Accept-Signature` challenges that
+    ask for insufficient coverage.
+    [[GHSA-hf54-gfqq-c65c]]
+
+[2.1.33]: https://github.com/fedify-dev/fedify/releases/tag/2.1.33
 
 
 Version 0.8.18

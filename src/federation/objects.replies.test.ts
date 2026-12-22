@@ -49,12 +49,20 @@ async function createPost(
   const id = options.id ?? uuidv7();
   const iri = options.iri ?? `https://hollo.test/@hollo/${id}`;
   const content = options.content ?? "post";
+  const parent =
+    options.replyTargetId == null
+      ? null
+      : await db.query.posts.findFirst({
+          columns: { iri: true },
+          where: { id: { eq: options.replyTargetId } },
+        });
   await db.insert(posts).values({
     id,
     iri,
     type: options.type ?? "Note",
     accountId: accountId as Uuid,
     replyTargetId: options.replyTargetId,
+    inReplyToIri: parent?.iri,
     visibility: options.visibility ?? "public",
     contentHtml: `<p>${content}</p>`,
     content,
@@ -543,6 +551,7 @@ describe("replies collection", () => {
         type: "Note" as const,
         accountId: accountId as Uuid,
         replyTargetId: rootId,
+        inReplyToIri: `https://hollo.test/@hollo/${rootId}`,
         visibility: "public" as const,
         contentHtml: `<p>reply ${index}</p>`,
         content: `reply ${index}`,

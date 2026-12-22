@@ -19,10 +19,11 @@ import {
   createOAuthApplication,
   getAccessToken,
   getApplication,
+  getClientCredentialToken,
 } from "../../../tests/helpers/oauth";
 import db from "../../db";
 import { federation } from "../../federation";
-import { onPostCreated, onPostUpdated } from "../../federation/inbox";
+import { onCreated, onPostUpdated } from "../../federation/inbox";
 import app from "../../index";
 import {
   accountOwners,
@@ -396,6 +397,90 @@ describe("/api/v1/accounts/verify_credentials", { concurrent: false }, () => {
       error: "Media not found",
     });
     await expect(db.query.posts.findMany()).resolves.toHaveLength(1);
+  });
+
+  it("preserves the canonical reply parent IRI through rename and deletion", async () => {
+    const parentId = uuidv7();
+    const parentIri = `https://hollo.test/@hollo/${parentId}`;
+    await db.insert(posts).values({
+      id: parentId,
+      iri: parentIri,
+      type: "Note",
+      accountId: account.id,
+      visibility: "public",
+      published: new Date(),
+    });
+
+    const response = await app.request("/api/v1/statuses", {
+      method: "POST",
+      headers: {
+        authorization: bearerAuthorization(accessToken),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ status: "A reply", in_reply_to_id: parentId }),
+    });
+
+    expect(response.status).toBe(200);
+    const reply = await response.json();
+    expect(reply.in_reply_to_id).toBe(parentId);
+    expect(
+      await db.query.posts.findFirst({ where: { id: { eq: reply.id } } }),
+    ).toMatchObject({ replyTargetId: parentId, inReplyToIri: parentIri });
+
+    const invalidId = uuidv7();
+    const invalidPost = {
+      id: invalidId,
+      iri: `https://hollo.test/@hollo/${invalidId}`,
+      type: "Note" as const,
+      accountId: account.id,
+      visibility: "public" as const,
+    };
+    await expect(
+      db.insert(posts).values({
+        ...invalidPost,
+        replyTargetId: parentId,
+      }),
+    ).rejects.toMatchObject({
+      cause: { code: "23514", constraint_name: "posts_reply_target_iri_check" },
+    });
+    await expect(
+      db.insert(posts).values({
+        ...invalidPost,
+        sharingId: parentId,
+        inReplyToIri: parentIri,
+      }),
+    ).rejects.toMatchObject({
+      cause: {
+        code: "23514",
+        constraint_name: "posts_share_reply_target_check",
+      },
+    });
+    await expect(
+      db.insert(posts).values({
+        ...invalidPost,
+        replyTargetId: parentId,
+        inReplyToIri: `${parentIri}/mismatched`,
+      }),
+    ).rejects.toMatchObject({
+      cause: { code: "23503", constraint_name: "posts_reply_target_pair_fk" },
+    });
+
+    const renamedParentIri = `${parentIri}/renamed`;
+    await db
+      .update(posts)
+      .set({ iri: renamedParentIri })
+      .where(eq(posts.id, parentId));
+    expect(
+      await db.query.posts.findFirst({ where: { id: { eq: reply.id } } }),
+    ).toMatchObject({
+      replyTargetId: parentId,
+      inReplyToIri: renamedParentIri,
+    });
+
+    await db.delete(posts).where(eq(posts.id, parentId));
+    expect(
+      await db.query.posts.findFirst({ where: { id: { eq: reply.id } } }),
+    ).toMatchObject({ replyTargetId: null, inReplyToIri: renamedParentIri });
   });
 
   it("Can update a status using JSON", async () => {
@@ -1058,7 +1143,7 @@ describe("/api/v1/statuses quotes", { concurrent: false }, () => {
       new URL("https://hollo.test"),
       undefined,
     ) as InboxContext<void>;
-    await onPostCreated(
+    await onCreated(
       ctx,
       new Create({ actor: new URL(remoteIri), object: note() }),
     );
@@ -2315,6 +2400,131 @@ describe("/api/v1/statuses visibility", { concurrent: false }, () => {
     ]);
   });
 
+  it.each([
+    { visibility: "public", status: 200, text: "Source", warning: "Warning" },
+    { visibility: "unlisted", status: 200, text: null, warning: null },
+    { visibility: "private", status: 404, text: "Source", warning: "Warning" },
+    { visibility: "direct", status: 404, text: "Source", warning: "Warning" },
+  ] as const)(
+    "returns $status for $visibility status source with an app token",
+    async ({ visibility, status, text, warning }) => {
+      const token = await getClientCredentialToken(client, ["read:statuses"]);
+      const id = uuidv7();
+      await db.insert(posts).values({
+        id,
+        iri: `https://hollo.test/posts/${id}`,
+        type: "Note",
+        accountId: approvedAuthor.id,
+        visibility,
+        content: text,
+        summary: warning,
+        published: new Date(),
+      });
+
+      const response = await app.request(`/api/v1/statuses/${id}/source`, {
+        headers: { authorization: bearerAuthorization(token) },
+      });
+
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual(
+        status === 200
+          ? { id, text: text ?? "", spoiler_text: warning ?? "" }
+          : { error: "Record not found" },
+      );
+    },
+  );
+
+  it("limits status source to users who can view the post", async () => {
+    const authorToken = await getAccessToken(client, approvedAuthor, [
+      "read:statuses",
+    ]);
+    const recipientToken = await getAccessToken(client, pendingAuthor, [
+      "read:statuses",
+    ]);
+    const approvedPostId = uuidv7();
+    const pendingPostId = uuidv7();
+    const directPostId = uuidv7();
+    const text = "Source";
+    const warning = "Warning";
+    await db.insert(posts).values(
+      (
+        [
+          {
+            id: approvedPostId,
+            accountId: approvedAuthor.id,
+            visibility: "private",
+          },
+          {
+            id: pendingPostId,
+            accountId: pendingAuthor.id,
+            visibility: "private",
+          },
+          {
+            id: directPostId,
+            accountId: approvedAuthor.id,
+            visibility: "direct",
+          },
+        ] as const
+      ).map((post): typeof posts.$inferInsert => ({
+        ...post,
+        iri: `https://hollo.test/posts/${post.id}`,
+        type: "Note",
+        content: text,
+        summary: warning,
+        published: new Date(),
+      })),
+    );
+    await db.insert(mentions).values({
+      postId: directPostId,
+      accountId: pendingAuthor.id,
+    });
+
+    const cases = [
+      { id: approvedPostId, token: accessToken, canView: true },
+      { id: pendingPostId, token: accessToken, canView: false },
+      { id: directPostId, token: accessToken, canView: false },
+      { id: directPostId, token: authorToken, canView: true },
+      { id: directPostId, token: recipientToken, canView: true },
+    ];
+    for (const { id, token, canView } of cases) {
+      const response = await app.request(`/api/v1/statuses/${id}/source`, {
+        headers: { authorization: bearerAuthorization(token) },
+      });
+
+      expect(response.status).toBe(canView ? 200 : 404);
+      expect(await response.json()).toEqual(
+        canView
+          ? { id, text, spoiler_text: warning }
+          : { error: "Record not found" },
+      );
+    }
+  });
+
+  it("keeps the status source authentication and not-found responses", async () => {
+    const otherClient = await createOAuthApplication({ scopes: ["profile"] });
+    const otherToken = await getClientCredentialToken(otherClient, ["profile"]);
+    const missingId = uuidv7();
+    const missingSource = `/api/v1/statuses/${missingId}/source`;
+
+    const unauthenticated = await app.request(missingSource);
+    expect(unauthenticated.status).toBe(401);
+    expect(await unauthenticated.json()).toEqual({ error: "unauthorized" });
+
+    const wrongScope = await app.request(missingSource, {
+      headers: { authorization: bearerAuthorization(otherToken) },
+    });
+    expect(wrongScope.status).toBe(403);
+    expect(await wrongScope.json()).toEqual({ error: "insufficient_scope" });
+
+    for (const id of [missingId, "invalid"]) {
+      const response = await app.request(`/api/v1/statuses/${id}/source`, {
+        headers: { authorization: bearerAuthorization(accessToken) },
+      });
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "Record not found" });
+    }
+  });
+
   it("allows private statuses from approved follows only", async () => {
     expect.assertions(4);
 
@@ -2393,6 +2603,7 @@ describe("/api/v1/statuses visibility", { concurrent: false }, () => {
         type: "Note",
         accountId: approvedAuthor.id,
         replyTargetId: ancestorPostId,
+        inReplyToIri: `https://hollo.test/@approved-author/${ancestorPostId}`,
         visibility: "public",
         content: "Public reply",
         contentHtml: "<p>Public reply</p>",
