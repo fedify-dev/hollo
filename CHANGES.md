@@ -17,10 +17,16 @@ To be released.
     Upgrading an existing database requires the [reply target IRI cutover].
     [[#713], [#714]]
 
+ -  Fixed a security vulnerability in `/api/v2/search`. Search results now
+    include only posts the authenticated account can view, including cached
+    and remotely resolved results and quoted posts.
+    [[GHSA-4h9w-hgj4-5q5q]]
+
 [GHSA-j6pq-qhgg-5p4q]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-j6pq-qhgg-5p4q
 [reply target IRI cutover]: DEPLOYMENT.md#reply-target-iri-cutover
 [#713]: https://github.com/fedify-dev/hollo/issues/713
 [#714]: https://github.com/fedify-dev/hollo/pull/714
+[GHSA-4h9w-hgj4-5q5q]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-4h9w-hgj4-5q5q
 
 
 Version 0.8.18
