@@ -8,10 +8,18 @@ import {
   createOAuthApplication,
   getAccessToken,
   getApplication,
+  getClientCredentialToken,
 } from "../../../tests/helpers/oauth";
 import db from "../../db";
 import app from "../../index";
-import { accounts, follows, instances, media, posts } from "../../schema";
+import {
+  accounts,
+  follows,
+  instances,
+  media,
+  mentions,
+  posts,
+} from "../../schema";
 import { uuidv7 } from "../../uuid";
 
 describe.sequential("/api/v1/accounts/verify_credentials", () => {
@@ -670,6 +678,131 @@ describe.sequential("/api/v1/statuses visibility", () => {
         approved: null,
       },
     ]);
+  });
+
+  it.each([
+    { visibility: "public", status: 200, text: "Source", warning: "Warning" },
+    { visibility: "unlisted", status: 200, text: null, warning: null },
+    { visibility: "private", status: 404, text: "Source", warning: "Warning" },
+    { visibility: "direct", status: 404, text: "Source", warning: "Warning" },
+  ] as const)(
+    "returns $status for $visibility status source with an app token",
+    async ({ visibility, status, text, warning }) => {
+      const token = await getClientCredentialToken(client, ["read:statuses"]);
+      const id = uuidv7();
+      await db.insert(posts).values({
+        id,
+        iri: `https://hollo.test/posts/${id}`,
+        type: "Note",
+        accountId: approvedAuthor.id,
+        visibility,
+        content: text,
+        summary: warning,
+        published: new Date(),
+      });
+
+      const response = await app.request(`/api/v1/statuses/${id}/source`, {
+        headers: { authorization: bearerAuthorization(token) },
+      });
+
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual(
+        status === 200
+          ? { id, text: text ?? "", spoiler_text: warning ?? "" }
+          : { error: "Record not found" },
+      );
+    },
+  );
+
+  it("limits status source to users who can view the post", async () => {
+    const authorToken = await getAccessToken(client, approvedAuthor, [
+      "read:statuses",
+    ]);
+    const recipientToken = await getAccessToken(client, pendingAuthor, [
+      "read:statuses",
+    ]);
+    const approvedPostId = uuidv7();
+    const pendingPostId = uuidv7();
+    const directPostId = uuidv7();
+    const text = "Source";
+    const warning = "Warning";
+    await db.insert(posts).values(
+      (
+        [
+          {
+            id: approvedPostId,
+            accountId: approvedAuthor.id,
+            visibility: "private",
+          },
+          {
+            id: pendingPostId,
+            accountId: pendingAuthor.id,
+            visibility: "private",
+          },
+          {
+            id: directPostId,
+            accountId: approvedAuthor.id,
+            visibility: "direct",
+          },
+        ] as const
+      ).map((post): typeof posts.$inferInsert => ({
+        ...post,
+        iri: `https://hollo.test/posts/${post.id}`,
+        type: "Note",
+        content: text,
+        summary: warning,
+        published: new Date(),
+      })),
+    );
+    await db.insert(mentions).values({
+      postId: directPostId,
+      accountId: pendingAuthor.id,
+    });
+
+    const cases = [
+      { id: approvedPostId, token: accessToken, canView: true },
+      { id: pendingPostId, token: accessToken, canView: false },
+      { id: directPostId, token: accessToken, canView: false },
+      { id: directPostId, token: authorToken, canView: true },
+      { id: directPostId, token: recipientToken, canView: true },
+    ];
+    for (const { id, token, canView } of cases) {
+      const response = await app.request(`/api/v1/statuses/${id}/source`, {
+        headers: { authorization: bearerAuthorization(token) },
+      });
+
+      expect(response.status).toBe(canView ? 200 : 404);
+      expect(await response.json()).toEqual(
+        canView
+          ? { id, text, spoiler_text: warning }
+          : { error: "Record not found" },
+      );
+    }
+  });
+
+  it("keeps the status source authentication and not-found responses", async () => {
+    const otherClient = await createOAuthApplication({ scopes: ["profile"] });
+    const otherToken = await getClientCredentialToken(otherClient, ["profile"]);
+    const missingId = uuidv7();
+    const missingSource = `/api/v1/statuses/${missingId}/source`;
+
+    const unauthenticated = await app.request(missingSource);
+    expect(unauthenticated.status).toBe(401);
+    expect(await unauthenticated.json()).toEqual({ error: "unauthorized" });
+
+    const wrongScope = await app.request(missingSource, {
+      headers: { authorization: bearerAuthorization(otherToken) },
+    });
+    expect(wrongScope.status).toBe(403);
+    expect(await wrongScope.json()).toEqual({ error: "insufficient_scope" });
+
+    for (const id of [missingId, "invalid"]) {
+      const response = await app.request(`/api/v1/statuses/${id}/source`, {
+        headers: { authorization: bearerAuthorization(accessToken) },
+      });
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "Record not found" });
+    }
   });
 
   it("allows private statuses from approved follows only", async () => {
