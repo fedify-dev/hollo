@@ -4,7 +4,7 @@ Hollo changelog
 Version 0.9.27
 --------------
 
-To be released.
+Released on December 22, 2026.
 
  -  Fixed federated post deletions being rolled back when recalculating
     counts on related posts fails.  [[GHSA-j6pq-qhgg-5p4q]]
