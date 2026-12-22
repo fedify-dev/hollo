@@ -651,8 +651,14 @@ app.get(
   async (c) => {
     const id = c.req.param("id");
     if (!isUuid(id)) return c.json({ error: "Record not found" }, 404);
+
+    const owner = c.get("token").accountOwner;
+    const visibilityScope = await getPostVisibilityScope(owner?.id);
     const post = await db.query.posts.findFirst({
-      where: eq(posts.id, id),
+      where: and(
+        eq(posts.id, id),
+        buildPostVisibilityConditions(visibilityScope),
+      ),
     });
     if (post == null) return c.json({ error: "Record not found" }, 404);
     return c.json({

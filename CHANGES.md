@@ -28,12 +28,17 @@ To be released.
     and remotely resolved results and quoted posts.
     [[GHSA-4h9w-hgj4-5q5q]]
 
+ -  Fixed a security vulnerability in the status source API.  Source text
+    and content warnings now follow the same visibility rules as status
+    retrieval.  [[GHSA-4c2p-ggpg-c87w]]
+
 [GHSA-j6pq-qhgg-5p4q]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-j6pq-qhgg-5p4q
 [GHSA-r5cc-8pc8-9529]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-r5cc-8pc8-9529
 [reply target IRI cutover]: DEPLOYMENT.md#reply-target-iri-cutover
 [#713]: https://github.com/fedify-dev/hollo/issues/713
 [#714]: https://github.com/fedify-dev/hollo/pull/714
 [GHSA-4h9w-hgj4-5q5q]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-4h9w-hgj4-5q5q
+[GHSA-4c2p-ggpg-c87w]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-4c2p-ggpg-c87w
 
 
 Version 0.8.18
