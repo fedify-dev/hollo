@@ -9,6 +9,7 @@ import {
   Announce,
   Create,
   CryptographicKey,
+  Image,
   Mention,
   Note,
   Person,
@@ -22,6 +23,7 @@ import {
   LanguageString,
   preloadedContexts,
 } from "@fedify/vocab-runtime";
+import { getLogger } from "@logtape/logtape";
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -44,6 +46,7 @@ import {
   mutes,
 } from "../schema";
 import type { Uuid } from "../uuid";
+import * as attachmentDownload from "./attachment";
 import { onCreated, onPostShared, onPostUpdated } from "./inbox";
 import { persistPost, persistSharingPost } from "./post";
 
@@ -413,6 +416,74 @@ describe("persistSharingPost", () => {
 describe("persistPost", () => {
   beforeEach(async () => {
     await cleanDatabase();
+  });
+
+  it("keeps a post and its other media when an attachment download is denied", async () => {
+    const author = await seedRemoteAccount("author");
+    const deniedUrl = new URL("https://remote.test/media/denied");
+    const acceptedUrl = new URL("https://remote.test/media/accepted");
+    const download = vi
+      .spyOn(attachmentDownload, "fetchRemoteAttachment")
+      .mockRejectedValueOnce(new Error("Transport denied"))
+      .mockResolvedValueOnce({
+        mediaType: "image/png",
+        bytes: Uint8Array.of(0).buffer,
+      })
+      .mockRejectedValue(new Error("Unexpected attachment download"));
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValue(new Error("Unexpected global fetch"));
+    const log = vi.spyOn(getLogger(["hollo", "federation", "post"]), "debug");
+    try {
+      const post = await persistPost(
+        db,
+        new Note({
+          id: new URL("https://remote.test/notes/media"),
+          attribution: createPerson(author),
+          to: PUBLIC_COLLECTION,
+          attachments: [
+            new Image({ url: deniedUrl, mediaType: "image/png" }),
+            new Image({
+              url: acceptedUrl,
+              mediaType: "image/png",
+              width: 640,
+              height: 480,
+            }),
+          ],
+        }),
+        "https://hollo.test",
+        { account: author },
+      );
+
+      expect(post).toMatchObject({
+        iri: "https://remote.test/notes/media",
+        media: [
+          {
+            url: acceptedUrl.href,
+            type: "image/png",
+            thumbnailUrl: acceptedUrl.href,
+            width: 640,
+            height: 480,
+          },
+        ],
+      });
+      expect(download.mock.calls).toEqual([
+        [deniedUrl.href, "image/png"],
+        [acceptedUrl.href, "image/png"],
+      ]);
+      expect(fetch).not.toHaveBeenCalled();
+      const skipCalls = log.mock.calls.filter(
+        (call: readonly unknown[]) =>
+          call[0] === "Skipped media download for post {postId}",
+      );
+      expect(skipCalls).toEqual([
+        ["Skipped media download for post {postId}", { postId: post!.id }],
+      ]);
+    } finally {
+      log.mockRestore();
+      fetch.mockRestore();
+      download.mockRestore();
+    }
   });
 
   it("stores the local ID and canonical IRI for a reply", async () => {
