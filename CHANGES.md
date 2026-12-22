@@ -9,6 +9,12 @@ To be released.
  -  Fixed federated post deletions being rolled back when recalculating
     counts on related posts fails.  [[GHSA-j6pq-qhgg-5p4q]]
 
+ -  Fixed a server-side request forgery (SSRF) vulnerability in remote post
+    attachment downloads.  Hollo now validates and pins the destination
+    address for the initial request and for each redirect.  If a download
+    fails, Hollo skips that attachment and continues processing the post.
+    [[GHSA-r5cc-8pc8-9529]]
+
  -  Save incoming direct replies from the verified author and notify local
     mentions when the parent lookup returns HTTP 401, 403, 404, or 410. Keep
     the parent IRI for reply filters, and store named replies with a body
@@ -18,6 +24,7 @@ To be released.
     [[#713], [#714]]
 
 [GHSA-j6pq-qhgg-5p4q]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-j6pq-qhgg-5p4q
+[GHSA-r5cc-8pc8-9529]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-r5cc-8pc8-9529
 [reply target IRI cutover]: DEPLOYMENT.md#reply-target-iri-cutover
 [#713]: https://github.com/fedify-dev/hollo/issues/713
 [#714]: https://github.com/fedify-dev/hollo/pull/714

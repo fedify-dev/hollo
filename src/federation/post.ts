@@ -71,6 +71,7 @@ import {
   persistAccount,
   persistAccountByIri,
 } from "./account";
+import { fetchRemoteAttachment } from "./attachment";
 import { toDate, toTemporalInstant } from "./date";
 import { toEmoji } from "./emoji";
 import { enqueueRemoteReplyScrape } from "./replies";
@@ -492,7 +493,8 @@ export async function persistPost(
   await refreshPostInTimelines(db, post.id, {
     allowMutedAuthor: existingPost != null,
   });
-  await db.delete(media).where(eq(media.postId, post.id));
+  const postId = post.id;
+  await db.delete(media).where(eq(media.postId, postId));
   for await (const attachment of object.getAttachments(options)) {
     if (
       !(
@@ -508,38 +510,43 @@ export async function persistPost(
         ? attachment.url.href?.href
         : attachment.url?.href;
     if (url == null || !isSSRFSafeURL(url)) continue;
-    const response = await fetch(url);
-    const mediaType =
-      response.headers.get("Content-Type") ?? attachment.mediaType;
-    if (mediaType == null) continue;
+    const download = await fetchRemoteAttachment(
+      url,
+      attachment.mediaType,
+    ).catch(() => {
+      logger.debug("Skipped media download for post {postId}", { postId });
+      return null;
+    });
+    if (download == null) continue;
+    const { mediaType, bytes } = download;
     const id = uuidv7();
-    let thumbnail: Thumbnail;
-    let metadata: { width?: number; height?: number };
-    try {
-      const imageData = new Uint8Array(await response.arrayBuffer());
-      let imageBytes: Uint8Array = imageData;
-      if (mediaType.startsWith("video/")) {
-        imageBytes = await makeVideoScreenshot(imageData);
+    const width = attachment.width ?? 512;
+    const height = attachment.height ?? 512;
+    let metadata: { width?: number; height?: number } = { width, height };
+    let thumbnail: Thumbnail = {
+      thumbnailUrl: url,
+      thumbnailType: mediaType,
+      thumbnailWidth: width,
+      thumbnailHeight: height,
+    };
+    if (bytes != null) {
+      try {
+        const imageData = new Uint8Array(bytes);
+        const imageBytes = mediaType.startsWith("video/")
+          ? await makeVideoScreenshot(imageData)
+          : imageData;
+        const { default: sharp } = await import("sharp");
+        const image = sharp(imageBytes);
+        const imageMetadata = await image.metadata();
+        thumbnail = await uploadThumbnail(id, image);
+        metadata = imageMetadata;
+      } catch {
+        // Keep the original URL when a thumbnail cannot be produced.
       }
-      const { default: sharp } = await import("sharp");
-      const image = sharp(imageBytes);
-      metadata = await image.metadata();
-      thumbnail = await uploadThumbnail(id, image);
-    } catch {
-      metadata = {
-        width: attachment.width ?? 512,
-        height: attachment.height ?? 512,
-      };
-      thumbnail = {
-        thumbnailUrl: url,
-        thumbnailType: mediaType,
-        thumbnailWidth: metadata.width!,
-        thumbnailHeight: metadata.height!,
-      };
     }
     await db.insert(media).values({
       id,
-      postId: post.id,
+      postId,
       type: mediaType,
       url,
       description:
