@@ -32,6 +32,12 @@ To be released.
     and content warnings now follow the same visibility rules as status
     retrieval.  [[GHSA-4c2p-ggpg-c87w]]
 
+ -  Upgraded Fedify to [2.1.33] to fix a security vulnerability in RFC 9421
+    HTTP Message Signatures.  Fedify now rejects signatures that cover too
+    little of the request and declines `Accept-Signature` challenges that
+    ask for insufficient coverage.
+    [[GHSA-hf54-gfqq-c65c]]
+
 [GHSA-j6pq-qhgg-5p4q]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-j6pq-qhgg-5p4q
 [GHSA-r5cc-8pc8-9529]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-r5cc-8pc8-9529
 [reply target IRI cutover]: DEPLOYMENT.md#reply-target-iri-cutover
@@ -39,6 +45,8 @@ To be released.
 [#714]: https://github.com/fedify-dev/hollo/pull/714
 [GHSA-4h9w-hgj4-5q5q]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-4h9w-hgj4-5q5q
 [GHSA-4c2p-ggpg-c87w]: https://github.com/fedify-dev/hollo/security/advisories/GHSA-4c2p-ggpg-c87w
+[2.1.33]: https://github.com/fedify-dev/fedify/releases/tag/2.1.33
+[GHSA-hf54-gfqq-c65c]: https://github.com/fedify-dev/fedify/security/advisories/GHSA-hf54-gfqq-c65c
 
 
 Version 0.8.18
