@@ -52,10 +52,13 @@ describe("/api/v1/accounts/verify_credentials", { concurrent: false }, () => {
 
     account = await createAccount({ generateKeyPair: true });
     client = await createOAuthApplication({
-      scopes: ["write"],
+      scopes: ["write", "read:statuses"],
     });
     application = await getApplication(client);
-    accessToken = await getAccessToken(client, account, ["write"]);
+    accessToken = await getAccessToken(client, account, [
+      "write",
+      "read:statuses",
+    ]);
   });
 
   it("preserves opt-in Markdown across API, federation, and canonical HTML", async () => {
@@ -251,6 +254,64 @@ describe("/api/v1/accounts/verify_credentials", { concurrent: false }, () => {
     );
     const post = await db.query.posts.findFirst({ where: { id: json.id } });
     expect(post?.contentHtml).toBe(json.content);
+  });
+
+  it("applies post-specific readings to API and federation HTML while preserving the source", async () => {
+    vi.stubEnv("GUKHANMUN", "ko");
+    vi.stubEnv("GUKHANMUN_DICTS", "stdict");
+    vi.stubEnv("MARKDOWN_EXTENSIONS", "ruby");
+    const headers = {
+      authorization: bearerAuthorization(accessToken),
+      "Content-Type": "application/json",
+    };
+    const source =
+      "宮崎駿과 宮崎駿, 漢字와 {漢字:한 글자}, `宮崎駿`\n\n" +
+      "~[宮崎駿]: 미야자키 하야오\n【漢字】: 칸지\n【宮崎駿】: 궁기준";
+    const response = await app.request("/api/v1/statuses", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ status: source, language: "ko" }),
+    });
+    expect(response.status).toBe(200);
+    const post = await response.json();
+    expect(post.content.match(/<rt>미야자키 하야오<\/rt>/g)).toHaveLength(2);
+    expect(post.content).toContain("<rt>칸지</rt>");
+    expect(post.content).toContain("<rt>한 글자</rt>");
+    expect(post.content).toContain("<code>宮崎駿</code>");
+    expect(post.content).not.toContain("~[");
+    expect(post.content).not.toContain("【");
+
+    const original = await app.request(`/api/v1/statuses/${post.id}/source`, {
+      headers,
+    });
+    expect(original.status).toBe(200);
+    expect((await original.json()).text).toBe(source);
+
+    const activity = await federation.fetch(
+      new Request(post.uri, {
+        headers: { Accept: "application/activity+json" },
+      }),
+      { contextData: undefined },
+    );
+    expect(activity.status).toBe(200);
+    expect((await activity.json()).content).toContain(
+      "<rt>미야자키 하야오</rt>",
+    );
+
+    const replacement = "漢字\n\n【漢字】: 글자";
+    for (const [language, expected] of [
+      ["ko", "<p><ruby>漢字<rp>(</rp><rt>글자</rt><rp>)</rp></ruby></p>\n"],
+      ["en", "<p>漢字</p><p>【漢字】: 글자</p>\n"],
+    ]) {
+      const updated = await app.request(`/api/v1/statuses/${post.id}`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ status: replacement, language }),
+      });
+      expect(updated.status).toBe(200);
+      const { content } = await updated.json();
+      expect(content).toBe(expected);
+    }
   });
 
   it("uses North Korean readings for an explicit ko-KP language", async () => {

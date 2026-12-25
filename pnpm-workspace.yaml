@@ -26,6 +26,7 @@ minimumReleaseAgeExclude:
 - '@gukhanmun/napi@0.3.0'
 - '@gukhanmun/opendict-fst@0.3.0'
 - '@gukhanmun/stdict-fst@0.3.0'
+- markdown-it-reading-definitions@0.1.0
 
 permissions:
   '@fedify/fedify':

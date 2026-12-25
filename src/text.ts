@@ -14,13 +14,20 @@ import {
   type Env as MarkdownItEnv,
   type MarkdownIt as MarkdownItInstance,
 } from "markdown-it";
+import {
+  getReadingDefinitions,
+  type ReadingDefinition,
+} from "markdown-it-reading-definitions";
 import replaceLink, { type ReplaceLinkOptions } from "markdown-it-replace-link";
 
 import { CUSTOM_EMOJI_REGEXP } from "./custom-emoji";
 import type { DatabaseLike } from "./db";
 import { persistAccount } from "./federation/account";
 import { type ASPost, isPost } from "./federation/post";
-import { transformPostHtmlWithGukhanmun } from "./gukhanmun";
+import {
+  isGukhanmunEnabled,
+  transformPostHtmlWithGukhanmun,
+} from "./gukhanmun";
 import {
   createMarkdownIt as createBaseMarkdownIt,
   createPostMarkdownIt,
@@ -42,6 +49,7 @@ export interface FormatResult {
   emojis: Record<string, string>;
   previewLink: string | null;
   quoteTarget: ASPost | null;
+  readingDefinitions: readonly ReadingDefinition[];
 }
 
 interface Env extends MarkdownItEnv {
@@ -110,7 +118,7 @@ export async function formatText(
     documentLoader?: DocumentLoader;
     markdown?: Pick<
       PostMarkdownOptions,
-      "extensions" | "documentId" | "permalink"
+      "extensions" | "documentId" | "permalink" | "customReadings"
     >;
   },
 ): Promise<FormatResult> {
@@ -265,6 +273,7 @@ export async function formatText(
     hashtags: env.hashtags,
     previewLink: env.previewLink,
     quoteTarget,
+    readingDefinitions: getReadingDefinitions(env),
     emojis: Object.fromEntries(
       customEmojis.map((emoji) => [`:${emoji.shortcode}:`, emoji.url]),
     ),
@@ -313,9 +322,17 @@ export async function formatPostContent(
       extensions: getMarkdownExtensions(),
       documentId: options.documentId,
       permalink: options.permalink,
+      customReadings: isGukhanmunEnabled(language),
     },
   });
-  result.html = await transformPostHtmlWithGukhanmun(result.html, language);
+  result.html = await transformPostHtmlWithGukhanmun(
+    result.html,
+    language,
+    result.readingDefinitions.map(({ term, reading }) => ({
+      hanja: term,
+      reading,
+    })),
+  );
   return result;
 }
 

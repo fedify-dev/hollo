@@ -144,6 +144,21 @@ describe("transformPostHtmlWithGukhanmun", () => {
     ).resolves.toBe("<p>漢字</p>");
   });
 
+  it("escapes custom readings as text without affecting subsequent posts", async () => {
+    vi.stubEnv("GUKHANMUN", "ko");
+    vi.stubEnv("GUKHANMUN_DICTS", "stdict");
+    const html = "<p>漢字</p>";
+
+    await expect(
+      transformPostHtmlWithGukhanmun(html, "ko", [
+        { hanja: "漢字", reading: "<b>한자</b> & 글" },
+      ]),
+    ).resolves.toContain("<rt>&lt;b&gt;한자&lt;/b&gt; &amp; 글</rt>");
+    await expect(transformPostHtmlWithGukhanmun(html, "ko")).resolves.toContain(
+      "<rt>한자</rt>",
+    );
+  });
+
   it("preserves authored ruby, math, and literal math fallbacks", async () => {
     vi.stubEnv("GUKHANMUN", "ko");
     const preserved =

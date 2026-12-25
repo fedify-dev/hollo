@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const load = vi.hoisted(() => vi.fn());
 
-vi.mock("@gukhanmun/napi", () => ({ load }));
+vi.mock("@gukhanmun/napi", () => ({
+  load,
+  loadDictionary: async (source: unknown) => source,
+}));
 
 import { transformPostHtmlWithGukhanmun } from "./gukhanmun";
 

@@ -208,16 +208,16 @@ importers:
         version: 2.4.7
       '@gukhanmun/loanwords-fst':
         specifier: ^0.3.0
-        version: 0.3.0(@gukhanmun/types@0.2.0)
+        version: 0.3.0(@gukhanmun/types@0.4.0-dev.400)
       '@gukhanmun/napi':
-        specifier: ^0.3.0
-        version: 0.3.0(@gukhanmun/types@0.2.0)
+        specifier: 0.4.0-dev.400
+        version: 0.4.0-dev.400(@gukhanmun/types@0.4.0-dev.400)
       '@gukhanmun/opendict-fst':
         specifier: ^0.3.0
-        version: 0.3.0(@gukhanmun/types@0.2.0)
+        version: 0.3.0(@gukhanmun/types@0.4.0-dev.400)
       '@gukhanmun/stdict-fst':
         specifier: ^0.3.0
-        version: 0.3.0(@gukhanmun/types@0.2.0)
+        version: 0.3.0(@gukhanmun/types@0.4.0-dev.400)
       '@hexagon/base64':
         specifier: ^2.0.4
         version: 2.0.4
@@ -241,7 +241,7 @@ importers:
         version: 2.3.10(@logtape/logtape@2.3.10)(@sentry/core@11.4.0)
       '@mdit/plugin-ruby':
         specifier: ^1.1.3
-        version: 1.1.3(markdown-it@15.0.3)
+        version: 1.1.3(markdown-it@15.2.1)
       '@modelcontextprotocol/server':
         specifier: ^2.4.0
         version: 2.4.0
@@ -312,8 +312,8 @@ importers:
         specifier: ^0.19.0
         version: 0.19.0
       markdown-it:
-        specifier: ^15.0.3
-        version: 15.0.3
+        specifier: ^15.2.1
+        version: 15.2.1
       markdown-it-abbr:
         specifier: ^2.0.0
         version: 2.0.0
@@ -329,9 +329,12 @@ importers:
       markdown-it-mark:
         specifier: ^4.0.0
         version: 4.0.0
+      markdown-it-reading-definitions:
+        specifier: ^0.1.0
+        version: 0.1.0(markdown-it@15.2.1)
       markdown-it-replace-link:
         specifier: ^1.2.2
-        version: 1.2.2(@types/markdown-it@14.1.2)(markdown-it@15.0.3)
+        version: 1.2.2(@types/markdown-it@14.1.2)(markdown-it@15.2.1)
       markdown-it-sub:
         specifier: ^2.0.0
         version: 2.0.0
@@ -387,6 +390,9 @@ importers:
       '@fedify/lint':
         specifier: ~2.4.7
         version: 2.4.7(@fedify/fedify@2.4.7)(@typescript/typescript6@6.0.2)(eslint@10.2.1(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)
+      '@gukhanmun/types':
+        specifier: 0.4.0-dev.400
+        version: 0.4.0-dev.400
       '@iconify-json/lucide':
         specifier: ^1.2.147
         version: 1.2.147
@@ -1463,38 +1469,38 @@ packages:
     peerDependencies:
       '@gukhanmun/types': '*'
 
-  '@gukhanmun/napi-aarch64-apple-darwin@0.3.0':
-    resolution: {integrity: sha512-U5d0Oqsts1KuOQtwF9LmXvEHMN3bjYuH2AM7EXJeYrOrD3ch/K+h7LnnVf26ntoOeT3z8FqbfwxzTAw6XopxMA==}
+  '@gukhanmun/napi-aarch64-apple-darwin@0.4.0-dev.400':
+    resolution: {integrity: sha512-R3zgUvu+Z0WhRmjUI+q8eTGEdewTFeWpo3UQF+hQtNcN51KlK/+WBV7WuF3nZavdSVALApfl39ydcqVHJFtTwQ==}
     cpu: [arm64]
     os: [darwin]
 
-  '@gukhanmun/napi-aarch64-pc-windows-msvc@0.3.0':
-    resolution: {integrity: sha512-YD7kgvzAZL8T0Gm4P3gxDG+HGrwX9Zz2RxpS0k8Xg4YL1VOPvsQLwoDJxBnbgeR1LNcjMQiXyFgm1mBNy3N73Q==}
+  '@gukhanmun/napi-aarch64-pc-windows-msvc@0.4.0-dev.400':
+    resolution: {integrity: sha512-9kXYzG6Cv1tUEQDIXxzYm2yQUY9IHPLo/sNSVB6yhqojAvXraZlyBoV8JJudatwIKobCPsu3suecu2tL2a2ndA==}
     cpu: [arm64]
     os: [win32]
 
-  '@gukhanmun/napi-aarch64-unknown-linux-gnu@0.3.0':
-    resolution: {integrity: sha512-FPrsRxxUUAOX69DBm/2Fu7WyteyUHU60tXJ4AkCXCANsU7iMnkqVhHTn1mNQh7yiEnE6B5KOgMPD2WvT1TFCRQ==}
+  '@gukhanmun/napi-aarch64-unknown-linux-gnu@0.4.0-dev.400':
+    resolution: {integrity: sha512-zrhQJdLt5sxxgb+7TAX/+JRtUTx8uU1keg0w33xuW1wBDbco/UIXKACzCdZBQ8zpCgjesnFqiKG41kVD7Giskg==}
     cpu: [arm64]
     os: [linux]
 
-  '@gukhanmun/napi-x86_64-apple-darwin@0.3.0':
-    resolution: {integrity: sha512-yDUHqbNGJE0+NRxCJryXhJD/GHdUVytwq9tNn0c0hFwuff7GqNT/3hVKZldzcnXZ0urBOrwbtBwO45ZMhGc0SA==}
+  '@gukhanmun/napi-x86_64-apple-darwin@0.4.0-dev.400':
+    resolution: {integrity: sha512-L+MgETyeRnzUf80LBoyTfps+bBoY5EdA3tThWbEczY5meKQoyNIM7g5XPJUkwyQwe/PuCwjgd3y1uSz2RWz7Fw==}
     cpu: [x64]
     os: [darwin]
 
-  '@gukhanmun/napi-x86_64-pc-windows-msvc@0.3.0':
-    resolution: {integrity: sha512-nd5xLQxr+dA/VRT+HEdgwREujVtVVFGpC592+c4kl6tvT+yOMf3QRkoBarYT53x0Mjwdk/H32VM/5wYc4ednVA==}
+  '@gukhanmun/napi-x86_64-pc-windows-msvc@0.4.0-dev.400':
+    resolution: {integrity: sha512-yd2l0KTL9IJZ3+vHJiNCFhd83YRZVhLSmWxEBPF4oa92vIh9dMK0o0BneiQP93jVOWthGEti1lETm83wZFLEXw==}
     cpu: [x64]
     os: [win32]
 
-  '@gukhanmun/napi-x86_64-unknown-linux-gnu@0.3.0':
-    resolution: {integrity: sha512-bMqP7nWuC0TaJfmMCP3kq+bo9HyJKzo9QOLahY857W8/e48Nnjg0HbkzsZN5QzKsJyU+OZKonrVkJYfEryFM0w==}
+  '@gukhanmun/napi-x86_64-unknown-linux-gnu@0.4.0-dev.400':
+    resolution: {integrity: sha512-GM5ZWvuSXAqJfELq0xx6ogzVlWzMmUZOTxflo4dVieLnmGy3QOTd/Se1ehu4eAG+bKqrNpFitofN0rZPoGXk5Q==}
     cpu: [x64]
     os: [linux]
 
-  '@gukhanmun/napi@0.3.0':
-    resolution: {integrity: sha512-9Wtc+tSNlRr0wNBD/GqA/qwKIwz9zk32uykv6nzeoD+UKa6D3SPwU3CR8YPru1MMgHTvXEwSD8H7b4qnNKVmsw==}
+  '@gukhanmun/napi@0.4.0-dev.400':
+    resolution: {integrity: sha512-CTcPuHns1TvJG7wOPMv7tl6fKTbb2d+lw66/DUZ6/lr1w/pyJrBlSupibX72xRIUu4ZmTI4N4apy2zQKJmE7FA==}
     engines: {bun: '>=1.0', deno: '>=2.0', node: '>=20'}
     peerDependencies:
       '@gukhanmun/types': '*'
@@ -1511,8 +1517,8 @@ packages:
     peerDependencies:
       '@gukhanmun/types': '*'
 
-  '@gukhanmun/types@0.2.0':
-    resolution: {integrity: sha512-vs8Qyq/nBeP4TN8gf44N2EgbapvrYGTi+iDkXUbW8GnkPGvOCJljFWlwAftHiEE8M/DMtHLOHCpdpwuKdpWt7g==}
+  '@gukhanmun/types@0.4.0-dev.400':
+    resolution: {integrity: sha512-ZpD+TzCTkyLhFP4nzWdFvygy0XKHkHeCTcNrChe1pGQBvOvJM+j1K1yZtBaN5MOPL1WPrdcC+xi9ArhStvKTIg==}
     engines: {bun: '>=1.0', deno: '>=2.0', node: '>=20'}
 
   '@hexagon/base64@1.1.28':
@@ -1759,6 +1765,9 @@ packages:
 
   '@logtape/logtape@2.3.10':
     resolution: {integrity: sha512-IdOrFCHMSGYz+fq7xrxKCjXxItHHdiVenNaHeFJhXOkaVXFAHCdrPPBQJvJVmYbAUY5PCP8kSMxY+GIoxkmwHA==}
+
+  '@logtape/logtape@2.4.3':
+    resolution: {integrity: sha512-EkXZ9QjKT3yTeA3HN3eCNlMJ0heTx3+WIC1RUAH68qvkqIZRwIbRSBzM7vBXSjtf4qSON9h0j9X1gvQeIywr+w==}
 
   '@logtape/sentry@2.3.10':
     resolution: {integrity: sha512-54mMF518Taoi5EkNIvyCzBMvHHpG32xhr9yBcev5fXkD58aA7TvcDJF/b24HXx9iEDDLstEpU1QNT1Ov5ef1lQ==}
@@ -3791,8 +3800,8 @@ packages:
   argparse@2.0.1:
     resolution: {integrity: sha512-8+9WqebbFzpX9OR+Wa6O29asIogeRMzcGtAINdpMHHyAg10f05aSFVBbcEqGf/PXw1EjAZ+q2/bEBg3DvurK3Q==}
 
-  argparse@3.0.3:
-    resolution: {integrity: sha512-Sn98ftV3KfsO8xfLPHG6oT8y+b0yvbrLgZjgPDXsharNY15tTAjqIsIju4S32nl6/iEUNNE4v+yL2Zhm8ooP3w==}
+  argparse@3.0.5:
+    resolution: {integrity: sha512-U1dXhyJkpza1NJXMyVfCTWtELao3TFxb8BW060AdsHFNCOtfRxPCCB9vQTthvAJJv7WdSX1wFBc6r4/y/zeiyw==}
 
   aria-query@5.3.2:
     resolution: {integrity: sha512-COROpnaoap1E2F000S62r6A60uHZnmlvomhfyT2DlTcrY1OrBKn2UhH7qn5wTC9zMvD0AY7csdPSNwKP+7WiQw==}
@@ -4904,8 +4913,8 @@ packages:
   linkify-it@5.0.2:
     resolution: {integrity: sha512-ONTm2jCMAVZjgQa/Fy1kScXsuOoF5NPTsoFBdE1KVIZ2vAh/r9+Bqo+0jINCBYnavTPQZz38QzFTme79ENoN3Q==}
 
-  linkify-it@6.1.0:
-    resolution: {integrity: sha512-wJ/TwpSDTLepCrQoYWYIExIKg5Zchex2Nn5yk2mFnB+6PtdkHtyLx742md9csRjjOnGkKIS/RrbY7l8D6gT9Vw==}
+  linkify-it@6.1.2:
+    resolution: {integrity: sha512-cSnsAHdN6l53Dnq8OWZhivjOtShE/c39QDt891RYmA8KLN9Wt8szHE63V8Z7b2tTADnFnp5/i/Y07DHRzEUnTQ==}
 
   locate-path@5.0.0:
     resolution: {integrity: sha512-t7hw9pI+WvuwNJXwk5zVHpyhIqzg2qTlklJOf0mVxGSbe3Fp2VieZcduNYjaLDoy6p9uGpQEGWG87WpMKlNq8g==}
@@ -4959,6 +4968,12 @@ packages:
   markdown-it-mark@4.0.0:
     resolution: {integrity: sha512-YLhzaOsU9THO/cal0lUjfMjrqSMPjjyjChYM7oyj4DnyaXEzA8gnW6cVJeyCrCVeyesrY2PlEdUYJSPFYL4Nkg==}
 
+  markdown-it-reading-definitions@0.1.0:
+    resolution: {integrity: sha512-O3d1wGc5KxPoWXsnW2HcGJyD6sFKtrJT3wt7OJyX5daouqQj1mXMl5q4uqTWXTlspTPxivYZ6IpoOqb4bBDGZA==}
+    engines: {node: '>=22.18.0'}
+    peerDependencies:
+      markdown-it: ~15.2.1
+
   markdown-it-replace-link@1.2.2:
     resolution: {integrity: sha512-JpeY+TMKqttF+tZQDmkFxXs/8PTohFvw4Z76h98O06ZEx66PNd1wMV0Odp094O/mvvf6iOnjdHpTKAfDUwhH1A==}
     peerDependencies:
@@ -4975,8 +4990,8 @@ packages:
     resolution: {integrity: sha512-RCEsPjR+sr0x+AuYp601tKTkgFG4YEPLCzHST3cQ/fhlJkqAkz1L2/Qbp1j9qw5SBwQHFBoW8+hoN5xssOF0Tw==}
     hasBin: true
 
-  markdown-it@15.0.3:
-    resolution: {integrity: sha512-+Az7Ojz3iRGu8KYMvJ6xVhvrxP3eE+vEtJX75Ow88XBpcQNV/0lGX5ZynIIBftREo4DC2jsveAMDaeltmm8QvQ==}
+  markdown-it@15.2.1:
+    resolution: {integrity: sha512-PCYTS+RkUhupN3irJZ6xM2abuE0cBdG+Ppyxf+UTOd6t5m4zCS+iBcy2tkOSPmSxcpYRR7VvdIKP1HIf23GbrQ==}
     hasBin: true
 
   mdast-util-directive@3.1.0:
@@ -7820,48 +7835,49 @@ snapshots:
     dependencies:
       tslib: 2.8.1
 
-  '@gukhanmun/loanwords-fst@0.3.0(@gukhanmun/types@0.2.0)':
+  '@gukhanmun/loanwords-fst@0.3.0(@gukhanmun/types@0.4.0-dev.400)':
     dependencies:
-      '@gukhanmun/types': 0.2.0
+      '@gukhanmun/types': 0.4.0-dev.400
 
-  '@gukhanmun/napi-aarch64-apple-darwin@0.3.0':
+  '@gukhanmun/napi-aarch64-apple-darwin@0.4.0-dev.400':
     optional: true
 
-  '@gukhanmun/napi-aarch64-pc-windows-msvc@0.3.0':
+  '@gukhanmun/napi-aarch64-pc-windows-msvc@0.4.0-dev.400':
     optional: true
 
-  '@gukhanmun/napi-aarch64-unknown-linux-gnu@0.3.0':
+  '@gukhanmun/napi-aarch64-unknown-linux-gnu@0.4.0-dev.400':
     optional: true
 
-  '@gukhanmun/napi-x86_64-apple-darwin@0.3.0':
+  '@gukhanmun/napi-x86_64-apple-darwin@0.4.0-dev.400':
     optional: true
 
-  '@gukhanmun/napi-x86_64-pc-windows-msvc@0.3.0':
+  '@gukhanmun/napi-x86_64-pc-windows-msvc@0.4.0-dev.400':
     optional: true
 
-  '@gukhanmun/napi-x86_64-unknown-linux-gnu@0.3.0':
+  '@gukhanmun/napi-x86_64-unknown-linux-gnu@0.4.0-dev.400':
     optional: true
 
-  '@gukhanmun/napi@0.3.0(@gukhanmun/types@0.2.0)':
+  '@gukhanmun/napi@0.4.0-dev.400(@gukhanmun/types@0.4.0-dev.400)':
     dependencies:
-      '@gukhanmun/types': 0.2.0
+      '@gukhanmun/types': 0.4.0-dev.400
+      '@logtape/logtape': 2.4.3
     optionalDependencies:
-      '@gukhanmun/napi-aarch64-apple-darwin': 0.3.0
-      '@gukhanmun/napi-aarch64-pc-windows-msvc': 0.3.0
-      '@gukhanmun/napi-aarch64-unknown-linux-gnu': 0.3.0
-      '@gukhanmun/napi-x86_64-apple-darwin': 0.3.0
-      '@gukhanmun/napi-x86_64-pc-windows-msvc': 0.3.0
-      '@gukhanmun/napi-x86_64-unknown-linux-gnu': 0.3.0
+      '@gukhanmun/napi-aarch64-apple-darwin': 0.4.0-dev.400
+      '@gukhanmun/napi-aarch64-pc-windows-msvc': 0.4.0-dev.400
+      '@gukhanmun/napi-aarch64-unknown-linux-gnu': 0.4.0-dev.400
+      '@gukhanmun/napi-x86_64-apple-darwin': 0.4.0-dev.400
+      '@gukhanmun/napi-x86_64-pc-windows-msvc': 0.4.0-dev.400
+      '@gukhanmun/napi-x86_64-unknown-linux-gnu': 0.4.0-dev.400
 
-  '@gukhanmun/opendict-fst@0.3.0(@gukhanmun/types@0.2.0)':
+  '@gukhanmun/opendict-fst@0.3.0(@gukhanmun/types@0.4.0-dev.400)':
     dependencies:
-      '@gukhanmun/types': 0.2.0
+      '@gukhanmun/types': 0.4.0-dev.400
 
-  '@gukhanmun/stdict-fst@0.3.0(@gukhanmun/types@0.2.0)':
+  '@gukhanmun/stdict-fst@0.3.0(@gukhanmun/types@0.4.0-dev.400)':
     dependencies:
-      '@gukhanmun/types': 0.2.0
+      '@gukhanmun/types': 0.4.0-dev.400
 
-  '@gukhanmun/types@0.2.0': {}
+  '@gukhanmun/types@0.4.0-dev.400': {}
 
   '@hexagon/base64@1.1.28': {}
 
@@ -8053,20 +8069,22 @@ snapshots:
 
   '@logtape/logtape@2.3.10': {}
 
+  '@logtape/logtape@2.4.3': {}
+
   '@logtape/sentry@2.3.10(@logtape/logtape@2.3.10)(@sentry/core@11.4.0)':
     dependencies:
       '@logtape/logtape': 2.3.10
       '@sentry/core': 11.4.0
 
-  '@mdit/helper@1.1.3(markdown-it@15.0.3)':
+  '@mdit/helper@1.1.3(markdown-it@15.2.1)':
     optionalDependencies:
-      markdown-it: 15.0.3
+      markdown-it: 15.2.1
 
-  '@mdit/plugin-ruby@1.1.3(markdown-it@15.0.3)':
+  '@mdit/plugin-ruby@1.1.3(markdown-it@15.2.1)':
     dependencies:
-      '@mdit/helper': 1.1.3(markdown-it@15.0.3)
+      '@mdit/helper': 1.1.3(markdown-it@15.2.1)
     optionalDependencies:
-      markdown-it: 15.0.3
+      markdown-it: 15.2.1
 
   '@modelcontextprotocol/core@2.4.0':
     dependencies:
@@ -8898,7 +8916,7 @@ snapshots:
 
   '@shikijs/markdown-it@4.5.0':
     dependencies:
-      markdown-it: 15.0.3
+      markdown-it: 15.2.1
       shiki: 4.5.0
 
   '@shikijs/primitive@4.4.3':
@@ -9956,7 +9974,7 @@ snapshots:
 
   argparse@2.0.1: {}
 
-  argparse@3.0.3: {}
+  argparse@3.0.5: {}
 
   aria-query@5.3.2: {}
 
@@ -11005,7 +11023,7 @@ snapshots:
     dependencies:
       uc.micro: 2.1.0
 
-  linkify-it@6.1.0:
+  linkify-it@6.1.2:
     dependencies:
       uc.micro: 3.0.0
 
@@ -11069,10 +11087,14 @@ snapshots:
 
   markdown-it-mark@4.0.0: {}
 
-  markdown-it-replace-link@1.2.2(@types/markdown-it@14.1.2)(markdown-it@15.0.3):
+  markdown-it-reading-definitions@0.1.0(markdown-it@15.2.1):
+    dependencies:
+      markdown-it: 15.2.1
+
+  markdown-it-replace-link@1.2.2(@types/markdown-it@14.1.2)(markdown-it@15.2.1):
     dependencies:
       '@types/markdown-it': 14.1.2
-      markdown-it: 15.0.3
+      markdown-it: 15.2.1
     optionalDependencies:
       dom-serializer: 2.0.0
       htmlparser2: 8.0.2
@@ -11090,11 +11112,11 @@ snapshots:
       punycode.js: 2.3.1
       uc.micro: 2.1.0
 
-  markdown-it@15.0.3:
+  markdown-it@15.2.1:
     dependencies:
-      argparse: 3.0.3
+      argparse: 3.0.5
       entities: 8.1.0
-      linkify-it: 6.1.0
+      linkify-it: 6.1.2
       mdurl: 2.1.0
       punycode.js: 2.3.1
       uc.micro: 3.0.0

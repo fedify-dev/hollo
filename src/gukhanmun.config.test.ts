@@ -45,12 +45,18 @@ beforeAll(async () => {
     dictionaryHashes.set(name, fingerprint(await loader()));
 });
 
-const load = vi.hoisted(() => vi.fn());
-vi.mock("@gukhanmun/napi", () => ({ load }));
+const { load, loadDictionary } = vi.hoisted(() => ({
+  load: vi.fn(),
+  loadDictionary: vi.fn(),
+}));
+vi.mock("@gukhanmun/napi", () => ({ load, loadDictionary }));
 
 beforeEach(() => {
   vi.resetModules();
   load.mockReset().mockResolvedValue({ convert: () => "converted" });
+  loadDictionary.mockReset().mockImplementation(async (source) => ({
+    fingerprint: fingerprint(source),
+  }));
   vi.stubEnv("GUKHANMUN", "ko");
 });
 
@@ -78,11 +84,27 @@ describe("GUKHANMUN_DICTS", () => {
       await transformPostHtmlWithGukhanmun("<p>香港</p>", "ko");
       expect(load).toHaveBeenCalledTimes(1);
       const options = load.mock.calls[0][0];
-      expect(options.dictionaries.map(fingerprint)).toEqual(
-        expected.map((name) => dictionaryHashes.get(name)),
+      expect(options.dictionaries).toEqual(
+        expected.map((name) => ({ fingerprint: dictionaryHashes.get(name) })),
       );
     },
   );
+
+  it("shares the loaded dictionary across post-specific converters", async () => {
+    vi.stubEnv("GUKHANMUN_DICTS", "stdict");
+    const { transformPostHtmlWithGukhanmun } = await import("./gukhanmun");
+    const entries = [{ hanja: "宮崎駿", reading: "미야자키 하야오" }];
+    await transformPostHtmlWithGukhanmun("<p>宮崎駿</p>", "ko", entries);
+    await transformPostHtmlWithGukhanmun("<p>宮崎駿</p>", "ko");
+
+    expect(loadDictionary).toHaveBeenCalledTimes(1);
+    expect(load).toHaveBeenCalledTimes(2);
+    const dictionary = { fingerprint: dictionaryHashes.get("stdict") };
+    expect(load.mock.calls.map(([options]) => options.dictionaries)).toEqual([
+      [{ entries }, dictionary],
+      [dictionary],
+    ]);
+  });
 
   it.each(["unknown", "opendict:unknown", "loanwords:general"])(
     "rejects unknown dictionary %s",
