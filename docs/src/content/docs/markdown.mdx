@@ -78,6 +78,27 @@ markers with whitespace or a line ending.  Edit the post to change state.
 `- [x]: note` can be a Markdown link definition instead of a task.
 
 
+Post-specific readings
+----------------------
+
+When the post language matches `GUKHANMUN`, define a hangul reading once
+to use it for matching hanja throughout that post.  Put each definition
+on its own line at the top level, with a blank line before the definitions.
+
+~~~~ markdown
+宮崎駿의 영화와 宮崎駿의 초기작
+
+~[宮崎駿]: 미야자키 하야오
+~~~~
+
+The dictionary form `【宮崎駿】: 미야자키 하야오` also works.  You can mix
+both forms in the same post.  The first definition of a term wins.
+
+The definition stays in the editable source and is hidden in the rendered
+post.  A post-specific reading takes precedence over the configured
+dictionaries.  For a single occurrence, an explicit ruby annotation from
+the `ruby` extension still takes precedence.
+
 Escaping and ambiguous text
 ---------------------------
 

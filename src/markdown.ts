@@ -19,6 +19,7 @@ import deflist from "markdown-it-deflist";
 import footnote from "markdown-it-footnote";
 import ins from "markdown-it-ins";
 import mark from "markdown-it-mark";
+import { readingDefinitions } from "markdown-it-reading-definitions";
 import sub from "markdown-it-sub";
 import sup from "markdown-it-sup";
 
@@ -42,6 +43,7 @@ export interface PostMarkdownOptions {
   permalink: string;
   allowHtml?: boolean;
   draft?: boolean;
+  customReadings?: boolean;
   mention?: MentionOptions;
   hashtag?: HashtagOptions;
 }
@@ -57,6 +59,8 @@ export async function createPostMarkdownIt(
   options: PostMarkdownOptions,
 ): Promise<Parser> {
   const md = createMarkdownIt(options.allowHtml);
+  if (options.customReadings)
+    md.use(readingDefinitions, { syntaxes: ["tilde", "dictionary"] });
   const enabled = options.extensions;
   if (enabled.has("deflist")) {
     md.use(deflist);

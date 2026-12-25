@@ -1,4 +1,9 @@
-import type { Gukhanmun, Preset } from "@gukhanmun/napi";
+import type {
+  DictionaryEntry,
+  Gukhanmun,
+  LoadedDictionary,
+  Preset,
+} from "@gukhanmun/napi";
 
 import { MARKDOWN_PRESERVE_CLASS } from "./markdown-math";
 
@@ -10,6 +15,7 @@ const opendictNames = [
   "opendict:archaic",
 ] as const;
 type DictionaryName = "loanwords" | "stdict" | (typeof opendictNames)[number];
+const dictionaryPromises = new Map<DictionaryName, Promise<LoadedDictionary>>();
 const defaultDictionaries =
   "loanwords,opendict:general,opendict:dialect,stdict";
 
@@ -26,7 +32,7 @@ function parseDictionaries(configuration: string): DictionaryName[] {
   });
 }
 
-async function loadDictionary(name: DictionaryName) {
+async function loadDictionarySource(name: DictionaryName) {
   if (name === "loanwords") {
     const { loanwordsFst } = await import("@gukhanmun/loanwords-fst");
     return loanwordsFst();
@@ -44,6 +50,24 @@ async function loadDictionary(name: DictionaryName) {
   };
   return loaders[name]();
 }
+
+function getDictionary(
+  name: DictionaryName,
+  loadDictionary: typeof import("@gukhanmun/napi").loadDictionary,
+): Promise<LoadedDictionary> {
+  let promise = dictionaryPromises.get(name);
+  if (promise == null) {
+    promise = loadDictionarySource(name)
+      .then(loadDictionary)
+      .catch((error: unknown) => {
+        dictionaryPromises.delete(name);
+        throw error;
+      });
+    dictionaryPromises.set(name, promise);
+  }
+  return promise;
+}
+
 const htmlOptions = {
   preserveAttributes: [{ name: "translate", value: "no" }],
   preserveClasses: [MARKDOWN_PRESERVE_CLASS],
@@ -97,15 +121,28 @@ export function getGukhanmunPreset(locale: string): Preset {
   }
 }
 
+export function isGukhanmunEnabled(locale: string | null | undefined): boolean {
+  // oxlint-disable-next-line typescript/dot-notation
+  return matchesGukhanmunLocale(locale, process.env["GUKHANMUN"]);
+}
+
 async function createConverter(
   preset: Preset,
   dictionaryNames: readonly DictionaryName[],
+  customEntries: readonly DictionaryEntry[] = [],
 ): Promise<Gukhanmun> {
-  const { load } = await import("@gukhanmun/napi");
+  const { load, loadDictionary } = await import("@gukhanmun/napi");
+  const dictionaries = await Promise.all(
+    dictionaryNames.map((name) => getDictionary(name, loadDictionary)),
+  );
   return await load({
     preset,
     rendering: "ruby-on-hanja",
-    dictionaries: await Promise.all(dictionaryNames.map(loadDictionary)),
+    sourcePolicy: "ordered",
+    dictionaries:
+      customEntries.length === 0
+        ? dictionaries
+        : [{ entries: customEntries }, ...dictionaries],
     html: htmlOptions,
   });
 }
@@ -131,19 +168,18 @@ function getConverter(
 export async function transformPostHtmlWithGukhanmun(
   html: string,
   locale: string | null | undefined,
+  customEntries: readonly DictionaryEntry[] = [],
 ): Promise<string> {
-  // oxlint-disable-next-line typescript/dot-notation
-  const configuredLocales = process.env["GUKHANMUN"];
-  if (locale == null || !matchesGukhanmunLocale(locale, configuredLocales))
-    return html;
+  if (locale == null || !isGukhanmunEnabled(locale)) return html;
 
   // oxlint-disable-next-line typescript/dot-notation
   const dictionaryNames = parseDictionaries(
     process.env["GUKHANMUN_DICTS"] ?? defaultDictionaries,
   );
-  const converter = await getConverter(
-    getGukhanmunPreset(locale),
-    dictionaryNames,
-  );
-  return converter.convert(html, "html");
+  const preset = getGukhanmunPreset(locale);
+  const converter =
+    customEntries.length === 0
+      ? await getConverter(preset, dictionaryNames)
+      : await createConverter(preset, dictionaryNames, customEntries);
+  return converter.convert(html, "text/html");
 }
