@@ -1,0 +1,2 @@
+ALTER TABLE "custom_emoji_import_jobs" ADD COLUMN "archive_cleanup_pending" boolean DEFAULT true NOT NULL;--> statement-breakpoint
+CREATE INDEX "custom_emoji_import_jobs_archive_cleanup_idx" ON "custom_emoji_import_jobs" ("id") WHERE "status" = 'completed' AND "archive_cleanup_pending";
