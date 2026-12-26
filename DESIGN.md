@@ -19,18 +19,20 @@ Brand identity
 --------------
 
 The name *Hollo* is always written with a capital “H” and lowercase
-“ollo”.  The mark is a circular badge with the wordmark “Hollo” inside,
-distributed as two SVGs at the project root:
+“ollo”.  The mark depicts the letters of “Hollo” rising from a small
+planet like antennas.  See the [logo artwork] for the master SVG,
+variants, and license.
 
- -  *logo-black.svg* — for use on light backgrounds.
- -  *logo-white.svg* — for use on dark backgrounds.
-
-Both files are served from */public/* and embedded inline only when an
-icon-sized rendering is needed.  Don't recolor the mark; switch between
-black and white based on the surrounding surface.
+Use black or white for the mark on Hollo's web pages, depending on the
+surrounding surface.  The application serves fixed black and white SVGs
+from */public/*.  The repository READMEs use [*logo-autocolor.svg*] to
+follow the reader's color scheme.
 
 The voice of the UI is short and matter-of-fact.  Prefer plain English
 sentences over imperative shouts; trust the reader.
+
+[logo artwork]: ./artwork/README.md
+[*logo-autocolor.svg*]: ./artwork/logo-autocolor.svg
 
 
 Design principles

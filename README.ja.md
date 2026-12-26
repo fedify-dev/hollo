@@ -1,7 +1,4 @@
-<picture>
-  <source srcset="logo-white.svg" media="(prefers-color-scheme: dark)">
-  <img src="logo-black.svg" width="50" height="50">
-</picture>
+<img src="./artwork/logo-autocolor.svg" alt="Hollo" width="50" height="50">
 
 Hollo
 =====
