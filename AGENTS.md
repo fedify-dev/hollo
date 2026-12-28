@@ -58,6 +58,7 @@ areas are:
  -  *src/schema.ts*, *src/relations.ts*, and *src/db.ts*: Database model and
     connection
  -  *scripts/*: Maintenance and diagnostic scripts
+ -  *memory/*: Memory measurement harness and synthetic workloads
  -  *tests/*: Shared test helpers and fixtures
  -  *drizzle/*: Generated migration directories
  -  *docs/*: Astro/Starlight documentation site
@@ -230,6 +231,75 @@ pnpm run fmt:check
 # Lint and auto-fix
 pnpm run lint:fix
 ~~~~
+
+
+Measuring memory usage
+----------------------
+
+For memory fixes, reproduce the problem with bounded synthetic input and
+keep a regression test for the behavior.  Use *memory/* for measurements.
+Run `mise install` to get the project's pinned Node.js and Hyperfine versions.
+
+~~~~ bash
+pnpm measure:memory --list
+pnpm measure:memory --filter reply-pagination --repeats 3
+pnpm measure:memory --filter reply-pagination --repeats 3 --peak
+~~~~
+
+`--filter` matches a substring of the scenario ID.  The commands above
+compare Hollo's traversal with the installed Fedify implementation using
+the same cached empty page.  The loader stops after at most 20,000 lookups.
+These workloads need no database or network access.
+
+> [!CAUTION]
+> Without a filter, the harness runs the module and server startup suite.
+> These scenarios load *.env* and can start real queue consumers.  Use a
+> disposable local database and isolated services.  Never run them against
+> production.
+
+Each repetition starts a fresh process.  The default is five repetitions.
+Keep the Node.js version, input, and repeat count the same across revisions.
+
+ -  **Retained memory**: The default report shows median RSS and V8 heap
+    usage after forced GC, including the median of per-run changes.  Check
+    intermediate samples too.  A growing chain of pages can disappear as
+    soon as traversal returns.  The parent stops a run after 60 seconds and
+    reports the last sample if the child fails.
+ -  **Peak memory**: `--peak` runs Hyperfine without forced GC or checkpoint
+    sampling.  Peak RSS includes Node.js startup and native allocations.
+    Wall time includes any configured startup delay.  Compare peak runs
+    separately from GC measurements.
+
+Add `--json` to either command for machine-readable output.  GC reports use
+bytes and include median usage by V8 space in `heapSpaceUsed`.  Peak runs
+use Hyperfine's JSON format.  For a local heap snapshot, pass
+`--filter <id> --snapshot <id>` without `--peak`.  The first run writes
+*tmp/ID.heapsnapshot* after the final sample.  Snapshots can contain
+secrets and private data.  Keep them local.
+
+### CI memory budgets
+
+Run `pnpm check:memory` to reproduce the memory gate in the required
+`check` job.  Only explicitly listed offline workloads run here.  Each
+must reach its required checkpoints in all three runs.  For each run,
+subtract the initial GC heap usage from the largest GC sample, including
+intermediate checkpoints.  The median of those increases must stay within
+the workload's budget.  Crashes and timeouts fail the check immediately.
+
+To add a budget in *memory/check.ts*, measure the healthy and regressed
+cases first.  Choose a limit with room for runtime variation and document
+the evidence.  Use Hyperfine for diagnosis.  Its absolute RSS includes
+runtime startup costs that vary across machines.
+
+### Adding a workload
+
+Export a `Workload` from *memory/workloads/* and register a unique ID and
+lazy loader in *memory/scenarios.ts*.  The child loads the workload module
+before the first sample, so create fixtures inside the workload.  Call
+`await checkpoint("label")` at a few meaningful points.  Use distinct,
+stable labels across runs and reserve `before` and `after` for the harness.
+Bound the work even when no items are yielded.  Keep assertions about
+completion and results in Vitest and avoid machine-specific RSS thresholds.
 
 
 Database migrations

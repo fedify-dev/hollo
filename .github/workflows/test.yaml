@@ -22,6 +22,9 @@ jobs:
           install: true
           experimental: true
       - run: mise run check:ci
+      - name: Check memory budgets
+        timeout-minutes: 3
+        run: pnpm check:memory
 
   test:
     runs-on: ubuntu-latest
