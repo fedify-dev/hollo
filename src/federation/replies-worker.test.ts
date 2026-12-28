@@ -5,7 +5,12 @@ import {
   type MessageQueue,
   type MessageQueueEnqueueOptions,
 } from "@fedify/fedify";
-import { Note, Person, type RemoteDocument } from "@fedify/vocab";
+import {
+  CollectionPage,
+  Note,
+  Person,
+  type RemoteDocument,
+} from "@fedify/vocab";
 import { and, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -330,6 +335,51 @@ describe("remote replies scrape worker", () => {
       expect(anonymousLoader).not.toHaveBeenCalled();
     } finally {
       createContext.mockRestore();
+    }
+  });
+
+  it("completes a scrape as partial when an empty page links to itself", async () => {
+    const { repliesIri } = await seedPostWithScrapeJob();
+    const page = repliesIri + "?page=true";
+    const context = "https://www.w3.org/ns/activitystreams";
+    // Bound the test even if traversal regresses. The scrape cache hides
+    // repeated lookups from the underlying document loader.
+    const getNext = CollectionPage.prototype.getNext;
+    const next = vi
+      .spyOn(CollectionPage.prototype, "getNext")
+      .mockImplementationOnce(getNext)
+      .mockRejectedValue(new Error("Repeated page"));
+    try {
+      await processDueRemoteReplyScrapeJobs({
+        documentLoader: makeLoader({
+          [repliesIri]: {
+            "@context": context,
+            type: "Collection",
+            id: repliesIri,
+            first: { type: "CollectionPage", items: [], next: page },
+          },
+          [page]: {
+            "@context": context,
+            type: "CollectionPage",
+            id: page,
+            items: [],
+            next: page,
+          },
+        }),
+        intervalSeconds: 0,
+      });
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(await db.query.remoteReplyScrapeJobs.findFirst()).toMatchObject({
+        status: "completed",
+        partial: true,
+        requestCount: 2,
+        yieldedItems: 0,
+      });
+      expect(
+        (await db.query.remoteReplyScrapeOrigins.findFirst())?.processingJobId,
+      ).toBeNull();
+    } finally {
+      next.mockRestore();
     }
   });
 
