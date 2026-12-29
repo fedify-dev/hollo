@@ -213,6 +213,10 @@ To be released.
     original `Host` header.  Trusted proxies must overwrite client-supplied
     forwarded headers.  [[#672], [#673]]
 
+ -  Fixed a worker crash when a remote server linked back to an earlier
+    page of replies. Hollo now stops at the repeated page and keeps the
+    replies it has already collected. [[#720], [#723]]
+
  -  Updated the Docker image to Node.js 26.12.1.
 
 [GHSA-r48c-xx2h-fv4g]: https://github.com/fedify-dev/fedify/security/advisories/GHSA-r48c-xx2h-fv4g
@@ -264,6 +268,8 @@ To be released.
 [#711]: https://github.com/fedify-dev/hollo/pull/711
 [#712]: https://github.com/fedify-dev/hollo/pull/712
 [#719]: https://github.com/fedify-dev/hollo/pull/719
+[#720]: https://github.com/fedify-dev/hollo/issues/720
+[#723]: https://github.com/fedify-dev/hollo/pull/723
 
 
 Version 0.9.27

@@ -452,6 +452,9 @@ export async function processRemoteReplyScrapeJob(
                   yield item.object;
               })()
             : iterateCollection(collection, {
+                onCycle: () => {
+                  partial = true;
+                },
                 documentLoader: loader.documentLoader,
                 contextLoader: loader.contextLoader,
               });
